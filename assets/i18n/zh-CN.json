@@ -46,6 +46,8 @@
   "checkin_config": "签到配置",
   "Usage": "使用说明",
   "checkin_big_god_usage_help": "自动领取网易大神APP的阴阳师福利礼包。\n\n使用前准备：\n1. 开启模拟器的Root模式\n2. 模拟器中安装并登录「网易大神」APP\n3. 在大神APP中绑定阴阳师角色\n\nFrida Server 会自动推送到模拟器并启动，无需手动操作。",
+  "claim_in_game_reward": "游戏内领取大神福利",
+  "claim_in_game_reward_help": "大神签到完成后，返回庭院打开左侧地藏像 -> 通知 -> 大神福利中心，自动领取游戏内每日/每周福利奖励",
   "goto_main": "前往庭院",
   "close_game": "关闭游戏",
   "close_game_wait_duration": "关闭游戏的等待时长",

@@ -14,12 +14,18 @@ import random
 if __name__ == '__main__' and 'tasks' not in sys.modules:
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 
+import cv2
+import numpy as np
 import requests
 import urllib3
 
-from tasks.base_task import BaseTask
+from module.base.timer import Timer
 from module.logger import logger
 from module.exception import TaskEnd
+from tasks.AutoCheckinBigGod.assets import AutoCheckinBigGodAssets
+from tasks.Component.Costume.config import MainType
+from tasks.GameUi.game_ui import GameUi
+from tasks.GameUi.page import page_main
 
 try:
     from oas_checkin_biggod import FRIDA_SERVER_XZ, ADB_PATH
@@ -45,7 +51,14 @@ GL_CLIENTTYPE = "50"
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
 
 
-class ScriptTask(BaseTask):
+# 各庭院皮肤默认视角下左侧地藏像/雕像的兜底点击区域（无红点或红点被遮挡时使用）
+COURTYARD_STATUE_CLICKS = {
+    MainType.COSTUME_MAIN: 'C_BG_STATUE_MAIN',
+    MainType.COSTUME_MAIN_16: 'C_BG_STATUE_MAIN_16',
+}
+
+
+class ScriptTask(GameUi, AutoCheckinBigGodAssets):
 
     def run(self):
         self.gl_uid = ""
@@ -142,22 +155,332 @@ class ScriptTask(BaseTask):
 
         if not rewards:
             logger.info('没有可领取的礼包')
-            self._cleanup(restore_game=True)
-            self.set_next_run('AutoCheckinBigGod', success=True, finish=True)
-            raise TaskEnd('AutoCheckinBigGod')
+        else:
+            # [5/5] 领取礼包
+            logger.info(f'[5/5] 领取 {len(rewards)} 个礼包...')
+            success_count = 0
+            for r in rewards:
+                if self._claim_reward(r['id'], r['title']):
+                    success_count += 1
+                time.sleep(0.5)
+            logger.info(f'完成! 成功领取 {success_count}/{len(rewards)} 个礼包')
 
-        # [5/5] 领取礼包
-        logger.info(f'[5/5] 领取 {len(rewards)} 个礼包...')
-        success_count = 0
-        for r in rewards:
-            if self._claim_reward(r['id'], r['title']):
-                success_count += 1
-            time.sleep(0.5)
-
-        logger.info(f'完成! 成功领取 {success_count}/{len(rewards)} 个礼包')
         self._cleanup(restore_game=True)
+
+        # 游戏内领取大神福利中心奖励
+        if self.config.auto_checkin_big_god.checkin_config.claim_in_game_reward:
+            self._claim_in_game_rewards()
+
         self.set_next_run('AutoCheckinBigGod', success=True, finish=True)
         raise TaskEnd('AutoCheckinBigGod')
+
+    # ======================== 游戏内大神福利中心领奖 ========================
+
+    def _claim_in_game_rewards(self):
+        """
+        返回游戏庭院 -> 左侧地藏像 -> 通知 -> 大神福利中心 -> 循环领取所有可领奖励。
+        """
+        logger.hr('Claim In-Game BigGod Rewards', level=2)
+        try:
+            time.sleep(2.0)
+            self.goto_page(page_main)
+
+            if not self._open_jizo_panel():
+                logger.warning('未能打开庭院左侧地藏像/通知面板，跳过游戏内大神福利领取')
+                return
+
+            if not self._switch_to_notice_tab():
+                logger.warning('未能切换到「通知」页签，跳过游戏内大神福利领取')
+                self._close_welfare_and_panel()
+                return
+
+            if not self._open_welfare_center():
+                logger.warning('未在「通知」页找到「大神福利中心」入口，跳过领取')
+                self._close_welfare_and_panel()
+                return
+
+            claimed = self._claim_all_welfare_buttons()
+            logger.info(f'游戏内大神福利中心领奖完成，本次领取 {claimed} 个奖励')
+            self._close_welfare_and_panel()
+        except Exception as e:
+            logger.error(f'游戏内大神福利领取异常: {e}')
+            try:
+                self._close_welfare_and_panel()
+            except Exception:
+                pass
+
+    def _wait_jizo_panel_open(self, timeout: float = 2.5) -> bool:
+        timer = Timer(timeout).start()
+        while not timer.reached():
+            self.screenshot()
+            if self.appear(self.I_BG_JIZO_CHECK) or self.appear(self.I_BG_NOTICE_TITLE):
+                return True
+            time.sleep(0.3)
+        return False
+
+    def _find_statue_red_dot(self):
+        """
+        在庭院左侧限定区域检测地藏像/气泡右上角的通用红点。
+        使用 HSV 红色圆形连通域 + 尺度自适应圆形掩码模板匹配，
+        消除不同庭院皮肤背景色差与 3D 镜头远近缩放差异，优先返回最左侧命中。
+        :return: (cx, cy, score) 或 None
+        """
+        image = self.device.image
+        if image is None:
+            return None
+
+        self.I_BG_STATUE_RED_DOT.load_image()
+        tmpl = self.I_BG_STATUE_RED_DOT.image
+        if tmpl is None:
+            return None
+        th, tw = tmpl.shape[:2]
+
+        bx, by, bw, bh = self.I_BG_STATUE_RED_DOT.roi_back
+        sub = image[by:by + bh, bx:bx + bw]
+        if sub.size == 0:
+            return None
+
+        # OAS 截图与 RuleImage.image 均为 RGB 通道顺序
+        hsv = cv2.cvtColor(sub, cv2.COLOR_RGB2HSV)
+        m1 = cv2.inRange(hsv, np.array([0, 165, 155]), np.array([10, 255, 255]))
+        m2 = cv2.inRange(hsv, np.array([170, 165, 155]), np.array([180, 255, 255]))
+        mask = m1 | m2
+
+        num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+        cmask = np.zeros((th, tw), dtype=np.uint8)
+        cv2.circle(cmask, (tw // 2, th // 2), max(4, min(tw, th) // 2 - 2), 255, -1)
+
+        img_h, img_w = image.shape[:2]
+        hits = []
+        for i in range(1, num_labels):
+            x, y, w, h, area = stats[i]
+            if not (8 <= w <= 24 and 8 <= h <= 24 and 45 <= area <= 400):
+                continue
+            ratio = w / float(h)
+            fill = area / float(w * h)
+            if not (0.70 <= ratio <= 1.42 and fill >= 0.65):
+                continue
+
+            cx = bx + float(centroids[i][0])
+            cy = by + float(centroids[i][1])
+            scale = max(w, h) / 12.0
+            patch_half = max(8, int(round((th / 2.0) * scale)))
+            x1 = max(0, int(round(cx)) - patch_half)
+            y1 = max(0, int(round(cy)) - patch_half)
+            x2 = min(img_w, int(round(cx)) + patch_half + 1)
+            y2 = min(img_h, int(round(cy)) + patch_half + 1)
+            patch = image[y1:y2, x1:x2]
+            if patch.size == 0:
+                continue
+
+            resized = cv2.resize(patch, (tw, th))
+            res = cv2.matchTemplate(resized, tmpl, cv2.TM_CCOEFF_NORMED, mask=cmask)
+            score = float(np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0).max())
+            if score >= self.I_BG_STATUE_RED_DOT.threshold:
+                hits.append((cx, cy, score))
+
+        if not hits:
+            return None
+        # 地藏像始终位于庭院最左侧，优先取最左边的有效红点
+        hits.sort(key=lambda item: item[0])
+        return hits[0]
+
+    def _open_jizo_panel(self) -> bool:
+        """
+        在庭院主界面打开最左侧地藏像面板。
+        策略1（通用）：检测左侧区域气泡/雕像红点，并向其左下方偏移点击（不依赖皮肤、文案和上方图标）。
+        策略2（兜底）：按当前庭院皮肤配置点击预设雕像/气泡区域。
+        """
+        main_type = self.config.global_game.costume_config.costume_main_type
+        logger.info(f'尝试打开庭院左侧地藏像面板（当前皮肤: {main_type.value}）')
+
+        for attempt in range(2):
+            self.screenshot()
+            if self.appear(self.I_BG_JIZO_CHECK) or self.appear(self.I_BG_NOTICE_TITLE):
+                return True
+
+            # 策略1：优先通过通用红点定位 + 左下偏移点击雕像/气泡
+            red_dot = self._find_statue_red_dot()
+            if red_dot is not None:
+                rx, ry, score = red_dot
+                click_x = max(10, int(round(rx - 24)))
+                click_y = min(700, int(round(ry + 38)))
+                logger.info(
+                    f'检测到左侧地藏像红点 ({rx:.1f}, {ry:.1f}, score={score:.3f})，'
+                    f'偏移点击 ({click_x}, {click_y}) [attempt {attempt + 1}]'
+                )
+                self.device.click(click_x, click_y, control_name='BG_STATUE_RED_DOT_OFFSET')
+                if self._wait_jizo_panel_open(timeout=2.5):
+                    logger.info('通过红点偏移点击成功打开地藏像面板')
+                    return True
+                # 若误点到其他界面，先恢复回庭院
+                if not self.appear(self.I_CHECK_MAIN):
+                    self.goto_page(page_main)
+
+            # 策略2：使用当前庭院皮肤的预设点击区域兜底（兼容无红点或红点被遮挡）
+            click_attr = COURTYARD_STATUE_CLICKS.get(main_type)
+            if click_attr and hasattr(self, click_attr):
+                click_rule = getattr(self, click_attr)
+                logger.info(f'使用皮肤预设区域 {click_attr} 点击地藏像 [attempt {attempt + 1}]')
+                self.click(click_rule)
+                if self._wait_jizo_panel_open(timeout=2.5):
+                    logger.info(f'通过皮肤预设区域 {click_attr} 成功打开地藏像面板')
+                    return True
+                if not self.appear(self.I_CHECK_MAIN):
+                    self.goto_page(page_main)
+            else:
+                logger.info(f'当前皮肤 {main_type.value} 暂无预设地藏像坐标，跳过坐标兜底')
+
+        return False
+
+    def _switch_to_notice_tab(self) -> bool:
+        """切换到右侧「通知」灯笼页签。"""
+        timer = Timer(8).start()
+        while not timer.reached():
+            self.screenshot()
+            if self.appear(self.I_BG_NOTICE_TITLE):
+                logger.info('已处于「通知」页签')
+                return True
+            if self.appear_then_click(self.I_BG_TAB_NOTICE, interval=1.2):
+                logger.info('点击右侧「通知」灯笼')
+                continue
+            time.sleep(0.3)
+        return False
+
+    def _find_welfare_entry_by_ocr(self):
+        """
+        使用 OCR 严格子串匹配「大神福利」或「福利中心」，
+        避免 RuleOcr 默认单字拆解匹配误命中其他含「大神」字样的活动横幅（如「阴阳师大神 刻世之章」）。
+        """
+        boxed_results = self.O_BG_WELFARE_ENTRY.detect_and_ocr(self.device.image)
+        if not boxed_results:
+            return None
+        roi_x, roi_y = self.O_BG_WELFARE_ENTRY.roi[0], self.O_BG_WELFARE_ENTRY.roi[1]
+        for res in boxed_results:
+            text = (res.ocr_text or '').strip()
+            if '大神福利' in text or '福利中心' in text:
+                box = res.box
+                cx = int(roi_x + (box[0, 0] + box[1, 0]) / 2)
+                cy = int(roi_y + (box[0, 1] + box[2, 1]) / 2)
+                return cx, cy, text
+        return None
+
+    def _open_welfare_center(self) -> bool:
+        """在「通知」页滚动查找并点击「大神福利中心」。"""
+        max_swipes = 6
+        for swipe_idx in range(max_swipes + 1):
+            self.screenshot()
+            if self.appear(self.I_BG_WELFARE_TITLE):
+                logger.info('已打开「福利中心」弹窗')
+                return True
+
+            clicked = False
+            if self.appear_then_click(self.I_BG_WELFARE_ENTRY, interval=1.0):
+                logger.info('模板匹配命中「大神福利中心」，点击进入')
+                clicked = True
+            else:
+                ocr_hit = self._find_welfare_entry_by_ocr()
+                if ocr_hit:
+                    cx, cy, text = ocr_hit
+                    logger.info(f'OCR 兜底命中「{text}」({cx}, {cy})，点击进入')
+                    self.device.click(cx, cy, control_name='BG_WELFARE_ENTRY_OCR')
+                    clicked = True
+
+            if clicked:
+                if self.wait_until_appear(self.I_BG_WELFARE_TITLE, wait_time=4):
+                    logger.info('已进入「福利中心」弹窗')
+                    return True
+                continue
+
+            if swipe_idx < max_swipes:
+                logger.info(f'当前屏未看到「大神福利中心」，向上滑动列表 ({swipe_idx + 1}/{max_swipes})')
+                self.swipe(self.S_BG_NOTICE_SWIPE_UP)
+                time.sleep(0.8)
+
+        return False
+
+    def _dismiss_native_reward_popup(self, wait_appear: float = 2.5) -> bool:
+        """等待并关闭原生「获得奖励」弹窗（点击空白区域）。"""
+        appear_timer = Timer(wait_appear).start()
+        appeared = False
+        while not appear_timer.reached():
+            self.screenshot()
+            if self.ui_reward_appear_click():
+                appeared = True
+                break
+            time.sleep(0.25)
+
+        if not appeared:
+            return False
+
+        # 持续点击空白处直到「获得奖励」完全消失
+        disappear_timer = Timer(6).start()
+        while not disappear_timer.reached():
+            time.sleep(0.4)
+            self.screenshot()
+            if not self.appear(self.I_UI_REWARD, threshold=0.6):
+                logger.info('原生奖励弹窗已关闭')
+                return True
+            self.ui_reward_appear_click()
+        return True
+
+    def _claim_all_welfare_buttons(self) -> int:
+        """在「福利中心」页面循环点击所有「领奖」按钮。"""
+        claimed = 0
+        max_claims = 6
+        empty_checks = 0
+        timeout = Timer(35).start()
+
+        while claimed < max_claims and not timeout.reached():
+            self.screenshot()
+
+            # 先处理可能残留的原生奖励弹窗
+            if self.appear(self.I_UI_REWARD, threshold=0.6):
+                self._dismiss_native_reward_popup(wait_appear=1.0)
+                empty_checks = 0
+                continue
+
+            if self.appear_then_click(self.I_BG_CLAIM_BTN, interval=1.0):
+                claimed += 1
+                empty_checks = 0
+                logger.info(f'点击第 {claimed} 个「领奖」按钮')
+                self._dismiss_native_reward_popup(wait_appear=3.0)
+                time.sleep(0.5)
+                continue
+
+            empty_checks += 1
+            if empty_checks >= 2:
+                logger.info('当前页面已无可点击的「领奖」按钮')
+                break
+            time.sleep(0.6)
+
+        return claimed
+
+    def _close_welfare_and_panel(self):
+        """依次关闭「福利中心」弹窗和地藏像面板，并返回庭院主界面。"""
+        # 1. 关闭「福利中心」弹窗
+        timer = Timer(6).start()
+        while not timer.reached():
+            self.screenshot()
+            if self.appear(self.I_UI_REWARD, threshold=0.6):
+                self.ui_reward_appear_click()
+                continue
+            if not self.appear(self.I_BG_WELFARE_TITLE):
+                break
+            self.appear_then_click(self.I_BG_WELFARE_CLOSE, interval=1.0)
+            time.sleep(0.3)
+
+        # 2. 关闭地藏像面板
+        timer = Timer(6).start()
+        while not timer.reached():
+            self.screenshot()
+            if not self.appear(self.I_BG_JIZO_CHECK) and not self.appear(self.I_BG_NOTICE_TITLE):
+                break
+            self.appear_then_click(self.I_BG_PANEL_CLOSE, interval=1.0)
+            time.sleep(0.3)
+
+        # 3. 确认回到庭院主页
+        self.goto_page(page_main)
 
     # ======================== 清理 ========================
 

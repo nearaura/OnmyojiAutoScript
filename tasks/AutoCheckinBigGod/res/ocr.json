@@ -1,0 +1,11 @@
+[
+  {
+    "itemName": "bg_welfare_entry",
+    "roiFront": "200,130,860,480",
+    "roiBack": "200,130,860,480",
+    "mode": "Full",
+    "method": "Default",
+    "keyword": "大神福利",
+    "description": "通知页OCR兜底识别大神福利中心"
+  }
+]

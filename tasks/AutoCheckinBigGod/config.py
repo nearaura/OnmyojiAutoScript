@@ -11,6 +11,10 @@ class CheckinBigGodConfig(BaseModel):
         default='',
         description='checkin_big_god_usage_help'
     )
+    claim_in_game_reward: bool = Field(
+        default=True,
+        description='claim_in_game_reward_help'
+    )
 
 
 class AutoCheckinBigGod(ConfigBase):

@@ -1,0 +1,9 @@
+[
+  {
+    "itemName": "bg_notice_swipe_up",
+    "roiFront": "590,520,100,20",
+    "roiBack": "590,230,100,20",
+    "mode": "default",
+    "description": "通知页向上滑动查找大神福利中心"
+  }
+]

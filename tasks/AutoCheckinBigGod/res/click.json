@@ -1,0 +1,14 @@
+[
+  {
+    "itemName": "bg_statue_main",
+    "roiFront": "6,372,38,88",
+    "roiBack": "6,372,38,88",
+    "description": "初语谧景庭院左侧地藏像点击区域"
+  },
+  {
+    "itemName": "bg_statue_main_16",
+    "roiFront": "72,342,38,86",
+    "roiBack": "72,342,38,86",
+    "description": "狐栖归处庭院左侧地藏像/狐狸雕像点击区域"
+  }
+]

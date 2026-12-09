@@ -1,0 +1,83 @@
+[
+  {
+    "itemName": "bg_statue_red_dot",
+    "imageName": "res_bg_statue_red_dot.png",
+    "roiFront": "105,313,17,17",
+    "roiBack": "0,220,460,240",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "庭院左侧地藏像气泡红点"
+  },
+  {
+    "itemName": "bg_jizo_check",
+    "imageName": "res_bg_jizo_check.png",
+    "roiFront": "175,118,34,70",
+    "roiBack": "150,95,85,120",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "地藏像面板左上角日程标识"
+  },
+  {
+    "itemName": "bg_tab_notice",
+    "imageName": "res_bg_tab_notice.png",
+    "roiFront": "1092,480,40,76",
+    "roiBack": "1070,440,90,150",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "地藏像右侧通知灯笼"
+  },
+  {
+    "itemName": "bg_notice_title",
+    "imageName": "res_bg_notice_title.png",
+    "roiFront": "596,64,88,40",
+    "roiBack": "530,45,220,80",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "地藏像顶部通知标题"
+  },
+  {
+    "itemName": "bg_welfare_entry",
+    "imageName": "res_bg_welfare_entry.png",
+    "roiFront": "245,506,192,44",
+    "roiBack": "200,130,860,480",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "通知页大神福利中心入口"
+  },
+  {
+    "itemName": "bg_welfare_title",
+    "imageName": "res_bg_welfare_title.png",
+    "roiFront": "485,92,248,56",
+    "roiBack": "440,70,350,105",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "大神福利中心弹窗标题"
+  },
+  {
+    "itemName": "bg_claim_btn",
+    "imageName": "res_bg_claim_btn.png",
+    "roiFront": "646,208,108,50",
+    "roiBack": "625,185,155,435",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "福利中心领奖按钮"
+  },
+  {
+    "itemName": "bg_welfare_close",
+    "imageName": "res_bg_welfare_close.png",
+    "roiFront": "1046,180,54,52",
+    "roiBack": "1025,160,100,95",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "福利中心弹窗关闭按钮"
+  },
+  {
+    "itemName": "bg_panel_close",
+    "imageName": "res_bg_panel_close.png",
+    "roiFront": "1122,74,40,38",
+    "roiBack": "1100,55,90,80",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "地藏像面板关闭按钮"
+  }
+]
