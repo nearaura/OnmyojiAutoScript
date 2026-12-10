@@ -242,8 +242,8 @@ class ScriptTask(GameUi, AutoCheckinBigGodAssets):
 
         # OAS 截图与 RuleImage.image 均为 RGB 通道顺序
         hsv = cv2.cvtColor(sub, cv2.COLOR_RGB2HSV)
-        m1 = cv2.inRange(hsv, np.array([0, 165, 155]), np.array([10, 255, 255]))
-        m2 = cv2.inRange(hsv, np.array([170, 165, 155]), np.array([180, 255, 255]))
+        m1 = cv2.inRange(hsv, np.array([0, 155, 145]), np.array([10, 255, 255]))
+        m2 = cv2.inRange(hsv, np.array([170, 155, 145]), np.array([180, 255, 255]))
         mask = m1 | m2
 
         num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
@@ -263,21 +263,32 @@ class ScriptTask(GameUi, AutoCheckinBigGodAssets):
 
             cx = bx + float(centroids[i][0])
             cy = by + float(centroids[i][1])
-            scale = max(w, h) / 12.0
-            patch_half = max(8, int(round((th / 2.0) * scale)))
-            x1 = max(0, int(round(cx)) - patch_half)
-            y1 = max(0, int(round(cy)) - patch_half)
-            x2 = min(img_w, int(round(cx)) + patch_half + 1)
-            y2 = min(img_h, int(round(cy)) + patch_half + 1)
-            patch = image[y1:y2, x1:x2]
-            if patch.size == 0:
-                continue
+            base_scale = max(w, h) / 12.0
+            best_score = -1.0
+            # 允许 ±3px 中心对齐偏移并微调缩放，兼容各庭院皮肤的 3D 远近与雾效差异
+            for s_mult in (0.9, 1.0, 1.1):
+                sc = max(0.7, base_scale * s_mult)
+                pad = 3
+                win_w = int(round((tw + pad * 2) * sc))
+                win_h = int(round((th + pad * 2) * sc))
+                x1 = max(0, int(round(cx)) - win_w // 2)
+                y1 = max(0, int(round(cy)) - win_h // 2)
+                x2 = min(img_w, x1 + win_w)
+                y2 = min(img_h, y1 + win_h)
+                patch = image[y1:y2, x1:x2]
+                if patch.shape[0] < 10 or patch.shape[1] < 10:
+                    continue
 
-            resized = cv2.resize(patch, (tw, th))
-            res = cv2.matchTemplate(resized, tmpl, cv2.TM_CCOEFF_NORMED, mask=cmask)
-            score = float(np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0).max())
-            if score >= self.I_BG_STATUE_RED_DOT.threshold:
-                hits.append((cx, cy, score))
+                target_w = max(tw, int(round(patch.shape[1] / sc)))
+                target_h = max(th, int(round(patch.shape[0] / sc)))
+                resized = cv2.resize(patch, (target_w, target_h))
+                res = cv2.matchTemplate(resized, tmpl, cv2.TM_CCOEFF_NORMED, mask=cmask)
+                score = float(np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0).max())
+                if score > best_score:
+                    best_score = score
+
+            if best_score >= self.I_BG_STATUE_RED_DOT.threshold:
+                hits.append((cx, cy, best_score))
 
         if not hits:
             return None
