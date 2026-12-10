@@ -158,7 +158,7 @@ class OptionSuccessDefault:
         'C_END_MESSAGE_RIGHT_TOP', 'C_END_BUFF_AREA_1',
         'C_END_BUFF_AREA_2', 'C_END_SOUL_RECORD', 'C_END_SOUL_DETAILS',
         'C_END_1_1', 'C_END_1_2', 'C_END_1_3', 'C_END_1_4',
-        'C_END_1_5', 'C_END_1_6', "C_OVERFLOW_GHOST",
+        'C_END_1_5', 'C_END_1_6', 'C_END_MASTER', "C_OVERFLOW_GHOST",
     ])
 
 
@@ -1154,6 +1154,10 @@ class BattleWait(BaseTask, GeneralBattleAssets):
         if not state.fallback_timer.reached():
             return HookSignal.CONTINUE
         state.fallback_timer.reset()
+        if self._has_settlement_popup():
+            if self.click(self.C_REWARD_2, interval=1.5):
+                state.fallback_cnt += 1
+            return HookSignal.CONTINUE
         if state.click_stage_2 is None:
             state.click_stage_2 = PerBattleSuccess.reward_exclude_click(self, options.excludes, name='completion_exclude_click')
         if self.click(state.click_stage_2, interval=1.5):
@@ -1170,6 +1174,24 @@ class BattleWait(BaseTask, GeneralBattleAssets):
 
         return HookSignal.CONTINUE
 
+    def _has_settlement_reward(self, ghost_threshold: float = 0.6) -> bool:
+        """判断当前帧是否处于常规战斗奖励结算界面。"""
+        return any((
+            self.appear(self.I_GREED_GHOST, threshold=ghost_threshold),
+            self.appear(self.I_REWARD),
+            self.appear(self.I_REWARD_GOLD),
+            self.appear(self.I_REWARD_GOLD_SNAKE_SKIN),
+        ))
+
+    def _has_settlement_popup(self) -> bool:
+        """判断结算界面是否弹出了物品或单件/堆叠御魂详情弹窗。"""
+        return any((
+            self.appear(self.I_END_FIX_1),
+            self.appear(self.I_END_FIX_2),
+            self.appear(self.I_END_FIX_3),
+            self.appear(self.I_END_FIX_4),
+        ))
+
     def _bw_success_default(self, pub: PublicContext, pri: PrivateContext) -> HookSignal:
         state: PerBattleSuccess = pri.per_battle
         options: OptionSuccessDefault = pri.options
@@ -1183,51 +1205,39 @@ class BattleWait(BaseTask, GeneralBattleAssets):
         if self.appear_then_click(self.I_WIN, interval=0.8):
             self.click(state.click_stage_1)
             return HookSignal.CONTINUE
-        appear_ghost, appear_reward, appear_gold, appear_skin = (
-            self.appear(self.I_GREED_GHOST),
-            self.appear(self.I_REWARD),
-            self.appear(self.I_REWARD_GOLD),
-            self.appear(self.I_REWARD_GOLD_SNAKE_SKIN)
-        )
-        if not any([appear_ghost, appear_reward, appear_gold, appear_skin]):
+        if not (self._has_settlement_reward(ghost_threshold=0.8) or self._has_settlement_popup()):
             return HookSignal.CONTINUE
         logger.info('Win battle')
         timer = Timer(20).start()
         while 1:
+            if timer.reached_and_reset():
+                logger.warning('battle')
+                break
             self.screenshot()
 
             # 结算的时候御魂溢出提示，点击【知道了】
             if self.appear(self.I_OVER_GHOST):
-                self.click(self.I_OVER_GHOST)
+                self.click(self.I_OVER_GHOST, interval=1.5)
+                continue
 
-            # 不小心点到了具体的奖励，他会弹出这个物品的详细描述 里面必定包含有“获取途径”
-            if self.appear(self.I_END_FIX_1) or self.appear(self.I_END_FIX_2):
+            # 不小心点到了具体的奖励（普通物品或单件/堆叠御魂），点击左侧空白处关闭弹窗
+            if self._has_settlement_popup():
                 self.click(self.C_REWARD_2, interval=1.5)
+                continue
 
-            _appear_ghost, _appear_reward, _appear_gold, _appear_skin = (
-                self.appear(self.I_GREED_GHOST, threshold=0.6),
-                self.appear(self.I_REWARD),
-                self.appear(self.I_REWARD_GOLD),
-                self.appear(self.I_REWARD_GOLD_SNAKE_SKIN)
-            )
-            # logger.info(f'_appear_ghost: {_appear_ghost} _appear_reward: {_appear_reward} _appear_gold: {_appear_gold} _appear_skin: {_appear_skin}')
-            if any([_appear_ghost, _appear_reward, _appear_gold, _appear_skin]):
-                if random.random() < 0.02:
-                    # 有一定的概率专门点击具体的奖励物品
-                    x, y = state.click_stage_2.coord_in_excluded(None)
-                    self.device.click(x=x, y=y, control_name='reward_item')
-                    continue
+            if self._has_settlement_reward():
                 self.click(state.click_stage_2, interval=1.5)
             else:
+                # 二次截图复核，防止动画切换或弹窗瞬时遮挡造成单帧漏判而提前退出
+                self.screenshot()
+                if self._has_settlement_reward() or self._has_settlement_popup() or self.appear(self.I_OVER_GHOST):
+                    continue
                 logger.info('Get all reward')
                 pub.per_battle.success = BattleResult.SUCCESS
                 return runtime.hook_enabled_update(
                     enable=('completion',),
                     disable=tuple(['success', 'failure']),
                 )
-            if timer.reached_and_reset():
-                logger.warning('battle')
-                break
         return HookSignal.CONTINUE
 
     def _bw_failure_default(self, pub: PublicContext, pri: PrivateContext) -> HookSignal:
@@ -1599,9 +1609,9 @@ class BattleWait(BaseTask, GeneralBattleAssets):
             self.screenshot()
 
             # 不小心点到了具体的奖励，他会弹出这个物品的详细描述 里面必定包含有“获取途径”
-            if self.appear(self.I_END_FIX_1) or self.appear(self.I_END_FIX_2) or self.appear(self.I_END_FIX_3):
+            if self._has_settlement_popup():
                 self.screenshot()
-                if self.appear(self.I_END_FIX_1) or self.appear(self.I_END_FIX_2) or self.appear(self.I_END_FIX_3):
+                if self._has_settlement_popup():
                     self.click(self.C_REWARD_2, interval=2.5)
                 continue
 
@@ -1612,9 +1622,9 @@ class BattleWait(BaseTask, GeneralBattleAssets):
                     self.device.click(x=x, y=y, control_name='reward_item')
                     continue
                 self.click(self.exclude_click_activity, interval=2.5)
-            elif not self.appear(self.I_END_FIX_2):
+            elif not self._has_settlement_popup():
                 self.screenshot()
-                if any([self.appear(self.I_UI_REWARD), self.appear(self.I_END_FIX_1), self.appear(self.I_END_FIX_2), self.appear(self.I_END_FIX_3)]):
+                if self.appear(self.I_UI_REWARD) or self._has_settlement_popup():
                     continue
                 logger.info('Get all reward')
                 pub.per_battle.success = BattleResult.SUCCESS
