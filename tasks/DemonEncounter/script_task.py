@@ -50,7 +50,7 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
         # 顶部"今日挑战次数:X/1"检测, 0/1表示今日已打过, 直接结束
         if self.check_challenge_done():
             logger.info('Challenge count 0/1, already challenged today')
-            self.set_next_run(task='DemonEncounter', success=True, finish=False)
+            self.set_next_run(task='DemonEncounter', success=False, finish=False)
             raise TaskEnd('DemonEncounter')
         self.execute_lantern()
         self.execute_boss()
