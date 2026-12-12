@@ -306,6 +306,7 @@ class Script:
         """
         future = future + timedelta(seconds=1)
         self.config.start_watching()
+        antiban_wait_logged = False
         while 1:
             if datetime.now() > future:
                 return True
@@ -323,8 +324,17 @@ class Script:
                 self.config.update_scheduler()
                 pending = min((t.next_run for t in self.config.pending_task), default=None)
                 if pending is not None and pending <= datetime.now():
-                    logger.info('Task due while waiting: break wait_until')
-                    return False
+                    # Due tasks can remain queued during anti-ban sleep/rest. Do not
+                    # interrupt the wait and rerun the idle action every 5 seconds.
+                    antiban_wake = self.anti_ban_guard.wake_time(
+                        datetime.now(), self.config.script.anti_ban
+                    )
+                    if antiban_wake is None:
+                        logger.info('Task due while waiting: break wait_until')
+                        return False
+                    if not antiban_wait_logged:
+                        logger.info(f'Anti-ban rest until {antiban_wake:%Y-%m-%d %H:%M}')
+                        antiban_wait_logged = True
             except Exception:
                 pass
 
@@ -431,6 +441,21 @@ class Script:
             return timedelta(0)
         return timedelta(hours=value.hour, minutes=value.minute, seconds=value.second)
 
+    def _wake_emulator_if_needed(self) -> None:
+        """Start a simulator OAS previously shut down, then rebuild its ADB device."""
+        if not self._emulator_down:
+            return
+
+        logger.info("Emulator is down; start it before connecting to ADB")
+        if getattr(self.device, 'is_desktop', False):
+            # Desktop clients have no emulator lifecycle; Device initialization relaunches the client.
+            self.device = Device(self.config)
+        else:
+            if not self.device.emulator_start():
+                raise RequestHumanTakeover('Failed to start emulator after idle shutdown')
+            self.device = Device(self.config)
+        self._emulator_down = False
+
     def _wait_until_with_emulator_preheat(self, next_run: datetime) -> bool:
         """Wait until next_run; if emulator is down, preheat startup before next task."""
         if not self._emulator_down:
@@ -452,8 +477,7 @@ class Script:
             logger.info("Wake emulator before next task")
             if not self._try_acquire_queue_token():
                 return False
-            self.device = Device(self.config)
-            self._emulator_down = False
+            self._wake_emulator_if_needed()
 
         if wake_time < next_run:
             return self.wait_until(next_run)
@@ -574,6 +598,10 @@ class Script:
             return False
 
         try:
+            # A config reload or other scheduler interruption may make a due task
+            # run before the planned preheat time. Never touch ADB while OAS knows
+            # it shut the simulator down; wake it first.
+            self._wake_emulator_if_needed()
             try:
                 self.device.screenshot()
             except GameNotRunningError:

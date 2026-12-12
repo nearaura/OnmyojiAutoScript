@@ -5,11 +5,12 @@ import psutil
 from adbutils import AdbDevice, AdbClient
 
 from deploy.utils import DataProcessInfo
-from module.base.decorator import run_once
+from module.base.decorator import del_cached_property, run_once
 from module.base.timer import Timer
 from module.device.handle import Handle
 from module.device.platform2.platform_base import PlatformBase
 from module.device.platform2.emulator_windows import Emulator, EmulatorInstance, EmulatorManager
+from module.device.method.utils import get_serial_pair
 from module.logger import logger
 
 import ctypes
@@ -316,10 +317,18 @@ class PlatformWindows(PlatformBase, EmulatorManager):
         logger.hr('Emulator start', level=2)
         current_window = get_focused_window()
         serial = self.emulator_instance.serial
+        serial_candidates = []
+        for candidate in (self.serial, serial, *get_serial_pair(serial)):
+            if candidate and candidate not in serial_candidates:
+                serial_candidates.append(candidate)
         logger.info(f'Current window: {current_window}')
+        logger.info(f'Wait for emulator ADB serials: {serial_candidates}')
 
-        def adb_connect():
-            m = self.adb_client.connect(self.serial)
+        def adb_connect(target_serial):
+            # `emulator-*` is an ADB transport alias, not a TCP endpoint.
+            if target_serial.startswith('emulator-'):
+                return False
+            m = self.adb_client.connect(target_serial)
             if 'connected' in m:
                 # Connected to 127.0.0.1:59865
                 # Already connected to 127.0.0.1:59865
@@ -365,27 +374,35 @@ class PlatformWindows(PlatformBase, EmulatorManager):
                     new_window = 0
             try:
                 logger.info(f'Try to connect emulator, remain[{timeout.remain():.1f}s]')
-                # Check device connection
-                devices = self.list_device().select(serial=serial)
-                # logger.info(devices)
-                if devices:
-                    device: AdbDeviceWithStatus = devices.first_or_none()
-                    if device.status == 'device':
-                        # Emulator online
-                        pass
-                    if device.status == 'offline':
-                        self.adb_client.disconnect(serial)
-                        adb_connect()
-                        continue
-                else:
-                    # Try to connect
-                    adb_connect()
+                # LDPlayer can expose either 127.0.0.1:5555 or emulator-5554,
+                # and may expose both. Check the configured and paired serials.
+                all_devices = self.list_device()
+                device = None
+                for candidate in serial_candidates:
+                    candidate_device = all_devices.select(serial=candidate).first_or_none()
+                    if candidate_device and candidate_device.status == 'device':
+                        device = candidate_device
+                        break
+
+                if device is None:
+                    # Clear stale offline entries and retry TCP endpoints only.
+                    for candidate in serial_candidates:
+                        candidate_device = all_devices.select(serial=candidate).first_or_none()
+                        if candidate_device and candidate_device.status == 'offline':
+                            self.adb_client.disconnect(candidate)
+                        if not candidate.startswith('emulator-'):
+                            adb_connect(candidate)
                     continue
+
+                if device.serial != self.serial:
+                    logger.info(f'Use connected emulator serial: {device.serial}')
+                    self.serial = device.serial
+                    del_cached_property(self, 'adb')
             except Exception as e:
                 logger.warning(f'Error during adb_connect in watch loop: {e}')
                 return False
 
-            show_online(devices.first_or_none())
+            show_online(device)
 
             # Check command availability
             try:
