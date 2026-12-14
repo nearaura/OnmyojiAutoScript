@@ -25,5 +25,14 @@
     "method": "Template matching",
     "threshold": 0.85,
     "description": ""
+  },
+  {
+    "itemName": "end_fix_4",
+    "imageName": "gw_end_fix_4.png",
+    "roiFront": "923,281,45,43",
+    "roiBack": "119,66,1136,620",
+    "method": "Template matching",
+    "threshold": 0.85,
+    "description": "御魂弃置图标（兼容单件与堆叠御魂弹窗）"
   }
 ]
