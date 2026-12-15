@@ -12,6 +12,7 @@ from module.config.utils import convert_to_underscore
 from module.logger import logger
 from module.server.main_manager import mm
 from module.server.script_process import ScriptProcess, ScriptState
+from module.server.schedule_payload import build_schedule_payload
 
 from tasks.Component.config_base import TimeDelta
 
@@ -175,7 +176,9 @@ async def sync_next_run(script_name: str, task: str, target_dt: str):
     config.task_delay(task=task, success=True, target=target)
     script_process = mm.script_process[script_name]
     config.get_next()
-    await script_process.broadcast_state({"schedule": config.get_schedule_data()})
+    await script_process.broadcast_state(
+        {"schedule": build_schedule_payload(config, running=script_process.state != ScriptState.INACTIVE)}
+    )
     return True
 
 
@@ -218,12 +221,15 @@ async def websocket_endpoint(websocket: WebSocket, script_name: str):
         mm.script_process[script_name] = ScriptProcess(script_name)
     script_process = mm.script_process[script_name]
     await script_process.connect(websocket)
+    logger.info(f'[{script_name}] websocket connected')
 
     try:
         await script_process.send_json(websocket, {"state": script_process.state})
         config = mm.config_cache(script_name)
-        config.get_next()
-        await script_process.send_json(websocket, {"schedule": config.get_schedule_data()})
+        await script_process.send_json(
+            websocket,
+            {"schedule": build_schedule_payload(config, running=script_process.state != ScriptState.INACTIVE)},
+        )
 
         while True:
             # 初次进入，广播state schedule
@@ -232,8 +238,9 @@ async def websocket_endpoint(websocket: WebSocket, script_name: str):
                 await script_process.broadcast_state({"state": script_process.state})
             elif data == 'get_schedule':
                 config = mm.config_cache(script_name)
-                config.get_next()
-                await script_process.broadcast_state({"schedule": config.get_schedule_data()})
+                await script_process.broadcast_state(
+                    {"schedule": build_schedule_payload(config, running=script_process.state != ScriptState.INACTIVE)}
+                )
             elif data == 'start':
                 await script_process.start()
             elif data == 'stop':
