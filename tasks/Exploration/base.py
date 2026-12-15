@@ -343,10 +343,23 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         # 判断是否开启突破票检测
         if not con_scrolls.scrolls_enable:
             return
-        if self.appear(self.I_E_EXPLORATION_CLICK) and self.appear(self.I_EXP_CREATE_TEAM):
-            cu, res, total = self.O_REALM_RAID_NUMBER1.ocr(self.device.image)
-        else:
-            cu, res, total = self.O_REALM_RAID_NUMBER.ocr(self.device.image)
+        if self.appear(self.I_E_EXPLORATION_CLICK):
+            # 章节入口页票数 OCR 会误读；世界地图已在进入章节前检查，跳过重复判断。
+            logger.info("Skip ticket threshold check on exploration entrance; use world-map OCR")
+            return
+        cu, res, total = self.O_REALM_RAID_NUMBER.ocr(self.device.image)
+        if total == 0:
+            # 当前数量未识别到时刷新画面并额外重试三次，避免把空结果当成 0/30。
+            for retry in range(1, 4):
+                time.sleep(0.3)
+                self.screenshot()
+                cu, res, total = self.O_REALM_RAID_NUMBER.ocr(self.device.image)
+                logger.info(f"Realm raid threshold OCR retry {retry}/3: total={total}")
+                if total != 0:
+                    break
+            if total == 0:
+                logger.warning("Realm raid threshold OCR failed after 3 retries; skip this check")
+                return
         # 判断突破票数量
         if cu < con_scrolls.scrolls_threshold:
             return

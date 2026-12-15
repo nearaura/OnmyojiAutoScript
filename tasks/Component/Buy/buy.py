@@ -18,27 +18,35 @@ from tasks.Component.Buy.assets import BuyAssets
 class Buy(BaseTask, BuyAssets):
 
     def buy_one(self, start_click: Union[RuleImage, RuleOcr, RuleClick],
-                check_image: RuleImage):
+                check_image: RuleImage, max_start_clicks: int = None):
         """
         购买一个物品
         :param check_image: 购买确认时候的图片
         :param start_click: 开始点击
         :return:
         """
+        start_click_count = 0
         while 1:
             self.screenshot()
 
             if self.appear(check_image):
                 break
 
+            if max_start_clicks is not None and start_click_count >= max_start_clicks:
+                logger.warning(f'Buy_one failed to open purchase, try_click_count: {start_click_count}')
+                return False
+
             if isinstance(start_click, RuleImage):
                 if self.appear_then_click(start_click, interval=1):
+                    start_click_count += 1
                     continue
             elif isinstance(start_click, RuleOcr):
                 if self.ocr_appear_click(start_click, interval=1):
+                    start_click_count += 1
                     continue
             elif isinstance(start_click, RuleClick):
                 if self.click(start_click, interval=1):
+                    start_click_count += 1
                     continue
         while 1:
             self.screenshot()

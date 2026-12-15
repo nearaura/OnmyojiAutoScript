@@ -1,6 +1,5 @@
-import time
-
 from module.logger import logger
+from module.atom.click import RuleClick
 
 from cached_property import cached_property
 from datetime import datetime, timedelta
@@ -15,6 +14,8 @@ from tasks.SixRealms.common import MoonSeaType
 
 
 class MoonSea(MoonSeaMap, MoonSeaL101, MoonSeaL102, MoonSeaL103, MoonSeaL104, MoonSeaL105):
+    # 六道奖励浮层遮住奖励列表时，点弹窗外空白处关闭，避免点中右侧御魂详情。
+    C_SIX_REALMS_REWARD_DISMISS = RuleClick(roi_front=(620, 560, 40, 35), roi_back=(620, 560, 40, 35), name='six_realms_reward_dismiss')
 
     @cached_property
     def island_func(self) -> dict:
@@ -203,11 +204,13 @@ class MoonSea(MoonSeaMap, MoonSeaL101, MoonSeaL102, MoonSeaL103, MoonSeaL104, Mo
                 self.ui_click_until_disappear(self.I_BOSS_BATTLE_GIVEUP, interval=1)
                 continue
 
-            if self.appear(self.I_BOSS_USE_DOUBLE, interval=1):
-                # 双倍奖励
+            if self.appear_then_click(self.I_BOSS_USE_DOUBLE, interval=1):
                 logger.info('Double reward')
-                self.ui_get_reward(self.I_BOSS_USE_DOUBLE)
-            if self.ui_reward_appear_click():
+                continue
+            if self.appear_then_click(
+                    self.I_UI_REWARD,
+                    action=self.C_SIX_REALMS_REWARD_DISMISS,
+                    threshold=0.6):
                 continue
             if self.appear_then_click(self.I_BOSS_GET_EXP, interval=1):
                 logger.info('Get EXP')

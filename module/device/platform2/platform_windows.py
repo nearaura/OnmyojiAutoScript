@@ -5,7 +5,7 @@ import psutil
 from adbutils import AdbDevice, AdbClient
 
 from deploy.utils import DataProcessInfo
-from module.base.decorator import run_once
+from module.base.decorator import del_cached_property, run_once
 from module.base.timer import Timer
 from module.device.handle import Handle
 from module.device.platform2.platform_base import PlatformBase
@@ -317,19 +317,7 @@ class PlatformWindows(PlatformBase, EmulatorManager):
         current_window = get_focused_window()
         serial = self.emulator_instance.serial
         logger.info(f'Current window: {current_window}')
-
-        def adb_connect():
-            m = self.adb_client.connect(self.serial)
-            if 'connected' in m:
-                # Connected to 127.0.0.1:59865
-                # Already connected to 127.0.0.1:59865
-                return False
-            elif '(10061)' in m:
-                # cannot connect to 127.0.0.1:55555:
-                # No connection could be made because the target machine actively refused it. (10061)
-                return False
-            else:
-                return True
+        logger.info(f'Wait for emulator ADB serial: {serial}')
 
         @run_once
         def show_online(m):
@@ -365,27 +353,22 @@ class PlatformWindows(PlatformBase, EmulatorManager):
                     new_window = 0
             try:
                 logger.info(f'Try to connect emulator, remain[{timeout.remain():.1f}s]')
-                # Check device connection
-                devices = self.list_device().select(serial=serial)
-                # logger.info(devices)
-                if devices:
-                    device: AdbDeviceWithStatus = devices.first_or_none()
-                    if device.status == 'device':
-                        # Emulator online
-                        pass
-                    if device.status == 'offline':
-                        self.adb_client.disconnect(serial)
-                        adb_connect()
-                        continue
-                else:
-                    # Try to connect
-                    adb_connect()
+                devices = self.list_device()
+                if not devices.select(status='device'):
+                    # Connect only the emulator's TCP endpoint. detect_device()
+                    # owns selection between TCP and emulator-* serials.
+                    if not serial.startswith('emulator-'):
+                        self.adb_client.connect(serial)
+                    continue
+                self.detect_device()
+                device = devices.select(serial=self.serial, status='device').first_or_none()
+                if device is None:
                     continue
             except Exception as e:
                 logger.warning(f'Error during adb_connect in watch loop: {e}')
                 return False
 
-            show_online(devices.first_or_none())
+            show_online(device)
 
             # Check command availability
             try:

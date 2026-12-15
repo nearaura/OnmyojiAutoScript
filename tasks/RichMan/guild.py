@@ -18,12 +18,16 @@ class ButtonException(Exception):
     pass
 
 
+class PurchaseNoResponse(Exception):
+    pass
+
+
 class Guild(Buy, GameUi, RichManAssets):
 
     def execute_guild(self, con: GuildStore=None):
 
         if not con.enable:
-            return
+            return True
         logger.hr('Start guild', 1)
         self.goto_page(page_guild)
         while 1:
@@ -66,6 +70,8 @@ class Guild(Buy, GameUi, RichManAssets):
             *([(self.I_GUILD_SKIN, self._guild_skin_ticket)] if con.skin_ticket else []),
         ]
         items_all_done = False
+        no_response_items = set()
+        purchase_failed = False
         swipe_no_progress = 0
         while 1:
             self.screenshot()
@@ -83,13 +89,26 @@ class Guild(Buy, GameUi, RichManAssets):
                     items.remove(item)
                     bought_this_round = True
                     swipe_no_progress = 0
+                except PurchaseNoResponse:
+                    no_response_items.add(button.name)
+                    items.remove(item)
+                    logger.warning(f'No response from {button.name} after 5 clicks; try another guild gift')
+                    bought_this_round = True
+                    # 蓝票和黑碎互为备用礼包; 两者都无响应时停止本任务。
+                    gift_names = {self.I_GUILD_BLUE.name, self.I_GUILD_SCRAP.name}
+                    if gift_names.issubset(no_response_items):
+                        logger.error('Guild blue amulet and black daruma scrap both did not respond')
+                        purchase_failed = True
                 except ButtonException as e:
                     logger.warning(f'Button {button.name} click failed')
+                break
+            if purchase_failed:
+                logger.warning('Guild gifts did not respond; skip remaining guild store purchases')
                 break
             if items_all_done:
                 logger.info(f'All items have been purchased {items}')
                 break
-            # 刚购买成功: 先等待界面稳定并重新识别, 视野内还有商品就继续买, 不要急着滑动
+            # 购买或处理失败商品后先重新识别当前画面, 不要立刻滑动
             if bought_this_round:
                 time.sleep(1)
                 continue
@@ -112,6 +131,8 @@ class Guild(Buy, GameUi, RichManAssets):
                 continue
             if self.appear_then_click(self.I_UI_BACK_YELLOW, interval=1):
                 continue
+        # 仅结束寮商店步骤; 外层 RichMan 任务继续执行后续商店流程。
+        return True
 
     def _guild_mystery_amulet(self):
         # 蓝票
@@ -123,7 +144,8 @@ class Guild(Buy, GameUi, RichManAssets):
         if number == 0:
             logger.warning('No mystery amulet can buy')
             return False
-        self.buy_more(self.I_GUILD_BLUE, number)
+        if not self.buy_more(self.I_GUILD_BLUE, number):
+            raise PurchaseNoResponse()
         time.sleep(0.5)
         return True
 
@@ -137,7 +159,8 @@ class Guild(Buy, GameUi, RichManAssets):
         if number == 0:
             logger.warning('No black daruma can buy')
             return False
-        self.buy_one(self.I_GUILD_SCRAP, self.I_GUILD_CHECK_SCRAP)
+        if not self.buy_one(self.I_GUILD_SCRAP, self.I_GUILD_CHECK_SCRAP, max_start_clicks=5):
+            raise PurchaseNoResponse()
         time.sleep(0.5)
         return True
 

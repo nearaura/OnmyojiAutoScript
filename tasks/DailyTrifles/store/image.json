@@ -11,8 +11,8 @@
   {
     "itemName": "gift_recommend",
     "imageName": "store_gift_recommend.png",
-    "roiFront": "1183,454,53,64",
-    "roiBack": "1162,77,98,457",
+    "roiFront": "1138,72,134,555",
+    "roiBack": "1138,72,134,555",
     "method": "Template matching",
     "threshold": 0.7,
     "description": "description"
