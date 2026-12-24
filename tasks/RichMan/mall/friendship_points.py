@@ -33,7 +33,7 @@ class FriendshipPoints(Special):
                                buy_number=con.broken_amulet, buy_max=99, buy_money=100)
 
     def buy_mall_one(self, buy_button: RuleImage, buy_check: RuleImage, money_ocr: RuleOcr, buy_money: int,
-                     more_window: bool = False, max_price: int = None):
+                     more_window: bool = False, max_price: int = None, *, use_current_frame: bool = False):
         """
         针对只能买一个的
         :param buy_button:
@@ -45,7 +45,8 @@ class FriendshipPoints(Special):
         :return:
         """
         logger.hr(buy_button.name, 3)
-        self.screenshot()
+        if not use_current_frame:
+            self.screenshot()
         # 检查是否出现了购买按钮
         if not self.appear(buy_button):
             logger.warning('Buy button is not appear')
@@ -76,7 +77,7 @@ class FriendshipPoints(Special):
         return self.buy_one(buy_button, buy_check)
 
     def buy_mall_more(self, buy_button: RuleImage, remain_number: bool, money_ocr: RuleOcr,
-                      buy_number: int, buy_max: int, buy_money: int):
+                      buy_number: int, buy_max: int, buy_money: int, *, use_current_frame: bool = False):
         """
         针对可以买多个的
         :param money_ocr:  检查钱的第几个
@@ -91,7 +92,8 @@ class FriendshipPoints(Special):
         if buy_number == 0:
             logger.info('Buy number is 0')
             return
-        self.screenshot()
+        if not use_current_frame:
+            self.screenshot()
         # 检查是否出现了购买按钮
         if not self.appear(buy_button):
             logger.warning('Buy button is not appear')

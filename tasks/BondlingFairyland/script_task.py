@@ -36,29 +36,123 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
     ball_pos_list = [None, None, None, None, None]  # 用于记录每一个位置的球是否出现
     first_catch = True  # 用于记录是否是第一次捕捉
 
+    def _finish_task_and_clear_contract_store(self, message: str) -> None:
+        logger.info(message)
+        purchase_summary = '自动清理契忆商店已关闭'
+        if self.config.rich_man.bondlings.auto_clear_after_bondling:
+            from tasks.RichMan.mall.bondlings import Bondlings as RichManBondlings
+
+            buyer = RichManBondlings(config=self.config, device=self.device)
+            souls_before, souls_after, stones_before, stones_after = buyer.buy_contract_store_items(
+                soul_quantity=100,
+                stone_quantity=10,
+            )
+            purchase_results = []
+            if souls_before is not None and souls_after is not None:
+                souls_bought = max(0, souls_before - souls_after)
+                purchase_results.append(f'随机御魂 {souls_bought} 个')
+            else:
+                purchase_results.append('随机御魂数量未知')
+            if stones_before is not None and stones_after is not None:
+                stones_bought = max(0, stones_before - stones_after)
+                purchase_results.append(f'鸣契石 {stones_bought} 个')
+            else:
+                purchase_results.append('鸣契石数量未知')
+            purchase_summary = f'契忆商店购买：{"，".join(purchase_results)}'
+            logger.info(purchase_summary)
+        self.goto_page(page_main)
+        self.set_next_run(task='BondlingFairyland', finish=True, success=True)
+        logger.info(f'契灵任务成功结束：{message}，{purchase_summary}')
+        raise TaskEnd
+
+    def _finish_successfully(self, message: str) -> None:
+        self._finish_task_and_clear_contract_store(message)
+
+    def _calculated_count_reached(self) -> bool:
+        if not getattr(self, '_currency_based_count_limit', False):
+            return False
+        if self.current_count < self.limit_count:
+            return False
+        if not getattr(self, '_currency_count_completion_logged', False):
+            logger.info(f'契灵计算局数已达成，进度 {self.current_count}/{self.limit_count}，结束任务')
+            self._currency_count_completion_logged = True
+        return True
+
     def run(self):
+        try:
+            self._run()
+        except TaskEnd:
+            raise
+        except Exception as error:
+            logger.error(f'契灵任务失败：{type(error).__name__}，{error}')
+            raise
+
+    def _run(self):
         cong = self.config.bondling_fairyland
+        self.current_count = 0
+        self.limit_count = cong.bondling_config.limit_count
+        self._currency_based_count_limit = False
+        self._currency_count_completion_logged = False
 
         if cong.bondling_config.check_enable:
             logger.hr('第一步, 检查契忆数量', 2)
             self.goto_page(page_mall, confirm_wait=2.5)
             self.ui_click(self.I_MALL_SCCALES, self.I_MALL_SCCALES_CHECK)
             self.ui_click(self.I_MALL_BONDLINGS_SURE, self.I_MALL_BONDLINGS_ON)
+
+            self.screenshot()
             MAX_COUNT = cong.bondling_config.limit_num
             cu, re, total = self.O_BL_CHECK_MONEY.ocr(self.device.image)
-            if cu >= MAX_COUNT:
-                logger.info(f'契忆数量: {cu} 大于 {MAX_COUNT}')
-                self.goto_page(page_main)
-                self.set_next_run(task='BondlingFairyland', finish=True, success=True)
-                raise TaskEnd
-            logger.info(f'契忆数量: {cu} 小于 {MAX_COUNT}, 继续任务')
+            from tasks.RichMan.mall.bondlings import Bondlings as RichManBondlings
+
+            store_reader = RichManBondlings(config=self.config, device=self.device)
+            store_inventory = store_reader.inspect_contract_store()
+            souls_remain = store_reader.store_item_quantity(store_inventory, 'souls')
+            stones_remain = store_reader.store_item_quantity(store_inventory, 'stone')
+
+            if (total > 0 and cu + re == total
+                    and isinstance(souls_remain, int) and souls_remain >= 0
+                    and isinstance(stones_remain, int) and stones_remain >= 0):
+                souls_target = min(souls_remain, 100)
+                stones_target = min(stones_remain, 10)
+                store_cost = souls_target * 20 + stones_target * 30
+                logger.info(
+                    f'契忆余额 {cu}，随机御魂计划购买 {souls_target} 个，鸣契石计划购买 {stones_target} 个，'
+                    f'合计需要 {store_cost} 契忆'
+                )
+                if cu >= store_cost:
+                    self._finish_successfully(
+                        f'当前契忆足够购买随机御魂 {souls_target} 个和鸣契石 {stones_target} 个，结束契灵任务'
+                    )
+
+                missing_money = store_cost - cu
+                calculated_games = (missing_money + 7) // 8
+                self.limit_count = calculated_games
+                self._currency_based_count_limit = True
+                logger.info(
+                    f'契忆不足，还需 {missing_money} 契忆，按每局获得 8 契忆计算需要挑战 '
+                    f'{calculated_games} 局，进度 0/{calculated_games}'
+                )
+            else:
+                logger.warning(
+                    f'契忆或商店剩余次数识别失败，使用限制挑战次数 {self.limit_count}。'
+                )
+
+            if not self._currency_based_count_limit:
+                if cu >= MAX_COUNT:
+                    logger.info(f'契忆数量 {cu} 已达到设置上限 {MAX_COUNT}')
+                    self._finish_successfully(f'契忆达到设置上限 {MAX_COUNT}，结束契灵任务')
+                logger.info(f'契忆数量 {cu} 未达到设置上限 {MAX_COUNT}，继续任务')
+            else:
+                logger.info(
+                    f'按商店购买目标计算挑战局数，当前进度 0/{self.limit_count}，'
+                    f'契忆目标成本 {store_cost}，当前余额 {cu}'
+                )
         logger.hr('第二步, 切换御魂', 2)
         self.switch_soul()
         logger.hr('第三步, 前往契灵主界面', 2)
         self.goto_page(page_bondling_fairyland)
         logger.hr('第四步, 开始战斗准备', 2)
-        self.current_count = 0
-        self.limit_count = cong.bondling_config.limit_count  # 默认limit_count值
         logger.hr('Goto bondling area')
         self.goto_ball_area(BondlingClass.get_index(cong.bondling_config.bondling_stone_class))
 
@@ -67,16 +161,18 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 raise ValueError(f'Now is model1, but user status is not alone, current: {cong.bondling_config.user_status.value}')
             self.run_search(cong.bondling_config)
             self.goto_page(page_main)
-            self.set_next_run(task='BondlingFairyland', finish=True, success=True)
-            raise TaskEnd
+            self._finish_task_and_clear_contract_store('契灵探查任务结束')
         match cong.bondling_config.user_status:
             case UserStatus.handoff1:
-                self.limit_count //= 2
+                if not self._currency_based_count_limit:
+                    self.limit_count //= 2
                 self.switch_ball()
             case UserStatus.handoff2:
-                self.limit_count //= 2
+                if not self._currency_based_count_limit:
+                    self.limit_count //= 2
                 self.run_member()
-                self.current_count = 0
+                if not self._currency_based_count_limit:
+                    self.current_count = 0
                 self.goto_page(page_bondling_fairyland)
                 self.switch_ball()
             case UserStatus.LEADER | UserStatus.ALONE:
@@ -145,14 +241,16 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
 
             self.check_and_invite(True)
 
-            if self.current_count >= self.limit_count:
+            count_limit_reached = self._calculated_count_reached()
+            if count_limit_reached or self.current_count >= self.limit_count:
                 if self.appear(self.I_GI_IN_ROOM):
                     # 次数达到也要邀请好友进房间,然后退出,不然队员无法判断是否完成契灵,出现异常
                     self.run_invite(config=self.config.bondling_fairyland.invite_config, is_first=is_first, is_over=False)
                     # 等待三秒让队员进房间,避免队员没进房间出现异常
                     sleep(3)
-                    logger.info(f'契灵次数:{self.current_count}已完成,退出')
-                    break
+                    if not count_limit_reached:
+                        logger.info(f'契灵次数 {self.current_count}/{self.limit_count} 已完成，退出')
+                break
 
             if datetime.now() - self.start_time >= self.limit_time:
                 if self.appear(self.I_GI_IN_ROOM):
@@ -191,11 +289,11 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         self.goto_page(page_bondling_fairyland)
         # 引用配置
         if UserStatus.handoff1 == self.config.bondling_fairyland.bondling_config.user_status:
-            self.current_count = 0
+            if not self._currency_based_count_limit:
+                self.current_count = 0
             self.run_member()
         self.goto_page(page_main)
-        self.set_next_run(task='BondlingFairyland', finish=True, success=True)
-        raise TaskEnd
+        self._finish_task_and_clear_contract_store('契灵队长任务结束')
 
     def run_member(self):
         logger.hr('Start run member', 2)
@@ -211,6 +309,9 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         while 1:
 
             self.screenshot()
+
+            if self._calculated_count_reached():
+                break
 
             if wait_timer.reached():
                 logger.info(f"队员等待超时:{wait_timer.current()}, 退出")
@@ -255,8 +356,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 # 引用配置
         if UserStatus.MEMBER == self.config.bondling_fairyland.bondling_config.user_status:
             self.goto_page(page_main)
-            self.set_next_run(task='BondlingFairyland', finish=True, success=True)
-            raise TaskEnd
+            self._finish_task_and_clear_contract_store('契灵队员任务结束')
 
     def switch_ball(self):
         logger.hr('Start switch ball', 2)
@@ -317,8 +417,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         logger.info('BondlingFairyland task finished')
 
         self.goto_page(page_main)
-        self.set_next_run(task='BondlingFairyland', finish=True, success=True)
-        raise TaskEnd
+        self._finish_task_and_clear_contract_store('契灵任务结束')
 
     def run_stone(self, bondling_stone_enable: bool):
         """
@@ -375,8 +474,10 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
             if limit_cnt is not None and limit_cnt <= 0:
                 return True
             # 检查是否有挑战次数
-            if self.current_count >= bondling_config.limit_count:
-                logger.warning(f'No challenge count, exit')
+            challenge_limit = self.limit_count if self._currency_based_count_limit else bondling_config.limit_count
+            if self._calculated_count_reached() or self.current_count >= challenge_limit:
+                if not self._currency_based_count_limit:
+                    logger.warning('No challenge count, exit')
                 return False
             # 检查是否到了限制时间
             if datetime.now() - self.start_time >= self.limit_time:
@@ -384,6 +485,9 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 return False
             if self.click_search():
                 self.run_general_battle(self.general_battle_config)
+                if self._currency_based_count_limit:
+                    self.current_count += 1
+                    logger.info(f'契灵计算局数进度 {self.current_count}/{self.limit_count}')
                 if limit_cnt is not None:
                     limit_cnt = limit_cnt - 1
                     logger.info(f'Remain search battle: {limit_cnt}')
@@ -454,8 +558,10 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 logger.warning(f'No plate number, exit')
                 return False
             # 检查是否有挑战次数
-            if self.current_count >= bondling_config.limit_count:
-                logger.warning(f'No challenge count, exit')
+            challenge_limit = self.limit_count if self._currency_based_count_limit else bondling_config.limit_count
+            if self._calculated_count_reached() or self.current_count >= challenge_limit:
+                if not self._currency_based_count_limit:
+                    logger.warning('No challenge count, exit')
                 return False
             # 检查是否到了限制时间
             if datetime.now() - self.start_time >= self.limit_time:
@@ -628,21 +734,22 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         """
         单人 挑战， 主要是结契时的挑战
         """
+        self._solo_confirm_pending = False
         click_count = 0
         while 1:
             self.screenshot()
+            if self._confirm_solo_entry():
+                break
             if not self.appear(self.I_BALL_FIRE, threshold=0.7):
                 break
             if self.appear_then_click(self.I_BALL_FIRE, interval=1):
+                self._solo_confirm_pending = True
                 click_count += 1
                 continue
             if click_count >= 6:
                 logger.error('Click fire failed')
                 logger.error('You might need to check your bondling number. It most possibly arrived to the max 500')
                 raise BondlingNumberMax
-            # 某些活动的时候出现 “选择共鸣的阴阳师”
-            if self.appear_then_click(self.I_UI_CONFIRM, interval=1):
-                continue
 
     def wait_battle(self, wait_time: time) -> bool:
         """

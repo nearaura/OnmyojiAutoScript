@@ -13,12 +13,42 @@ class ExploreWantedBoss(Exception):
     pass
 
 
+class ExploreSearchExhausted(Exception):
+    # 连续搜索后仍未找到高亮目标，结束当前悬赏目标
+    pass
+
+
 class WQExplore(BaseExploration, HighLight):
     _cnt_exploration: int = 0
 
     @cached_property
-    def _match_end(self):
+    def _swipe_stability(self):
         return RuleAnimate(self.I_SWIPE_END)
+
+    def _return_to_wanted_map(self):
+        timeout = Timer(15).start()
+        stable = Timer(1, count=2)
+        while not timeout.reached():
+            self.screenshot()
+            chapter = self.appear(self.I_E_EXPLORATION_CLICK) or self._chapter_menu_visible()
+            if (not chapter and self.appear(self.I_CHECK_EXPLORATION)
+                    and self.appear(self.I_EXPLORATION_GOTO_SOUL_ZONE)):
+                if stable.start().reached():
+                    logger.info('Wanted quest world map stable for 1s')
+                    return
+                continue
+            stable.clear()
+            # 两层界面都有黄色返回键，只有确认章节页时才点击。
+            if chapter:
+                if self.appear_then_click(self.I_UI_BACK_YELLOW, interval=3):
+                    logger.info('Leaving chapter menu for wanted quest map')
+        raise RuntimeError('Wanted quest world map not stable within 15s')
+
+    def _chapter_menu_visible(self, items=None):
+        if items is None:
+            items = self.O_WQ_TEXT_ALL.detect_and_ocr(self.device.image)
+        return any(item.ocr_text.strip() in ('探索', '普通', '困难', '挑战')
+                   for item in items)
 
     def explore(self, goto: RuleImage, num: int):
         logger.info(f'Start exploring with number: {num}')
@@ -48,7 +78,7 @@ class WQExplore(BaseExploration, HighLight):
                 if _cnt_exploration >= num:
                     logger.info('Execution exploration end')
                     # --退出到探索大世界--
-                    self.ui_click(self.I_UI_BACK_YELLOW, stop=self.I_CHECK_EXPLORATION, interval=4)
+                    self._return_to_wanted_map()
                     if explore_only_boss:
                         raise ExploreWantedBoss
                     break
@@ -87,22 +117,31 @@ class WQExplore(BaseExploration, HighLight):
                     if self.fire(self.I_BOSS_BATTLE_BUTTON):
                         logger.info(f'Boss battle, minions cnt {self.minions_cnt}')
                         _cnt_exploration += 1
+                        search_fail_cnt = 0
                         explore_only_boss = False
                     continue
                 # 小怪
                 if self.appear(self.TEMPLATE_GIF) and self.fire(self.TEMPLATE_GIF):
+                    search_fail_cnt = 0
                     explore_only_boss = False
                     logger.info(f'Fight, minions cnt {self.minions_cnt}')
                     continue
                 # 向后拉,寻找怪
                 if search_fail_timer.reached():
-                    search_fail_timer.reset()
-                    if self._match_end.stable(self.device.image, refresh_after_stable=True):
-                        _cnt_exploration += 1
-                        self.quit_explore()
+                    # 最后一次滑动也回到主循环，给闪光完整的匹配时间。
+                    if search_fail_cnt < 3:
+                        self._swipe_stability.refresh()
+                        self.swipe(self.S_SWIPE_BACKGROUND_RIGHT)
+                        search_fail_cnt += 1
+                        logger.info(f'Wanted quest exploration swipe {search_fail_cnt}/3')
+                        self.wait_animate_stable(self._swipe_stability, timeout=3)
+                        search_fail_timer.reset()
                         continue
-                    if self.swipe(self.S_SWIPE_BACKGROUND_RIGHT, interval=3):
-                        continue
+
+                    logger.info('No highlighted monster after three swipes, leaving exploration')
+                    self.quit_explore()
+                    self._return_to_wanted_map()
+                    raise ExploreSearchExhausted
                 if not search_fail_timer.started():
                     search_fail_timer.start()
             elif scene == Scene.BATTLE_PREPARE:

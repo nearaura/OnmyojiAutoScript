@@ -162,6 +162,7 @@ class ScriptTask(ExtendGreenMark, GameUi, SwitchSoul, DokanSceneDetector):
                 continue
             # 场景状态：道馆集结中
             if current_scene == DokanScene.RYOU_DOKAN_SCENE_GATHERING:
+                self.device.reset_static_screen()
                 logger.debug(f"Ryou DOKAN gathering...")
                 # 如果还未选择优先攻击，选一下
                 if not self.attack_priority_selected:
@@ -176,6 +177,7 @@ class ScriptTask(ExtendGreenMark, GameUi, SwitchSoul, DokanSceneDetector):
                 continue
             # 场景状态：等待馆主战开始
             if current_scene == DokanScene.RYOU_DOKAN_SCENE_BOSS_WAITING:
+                self.device.reset_static_screen()
                 logger.debug(f"Ryou DOKAN boss battle waiting...")
                 self.switch_soul_in_dokan()
 
@@ -264,6 +266,7 @@ class ScriptTask(ExtendGreenMark, GameUi, SwitchSoul, DokanSceneDetector):
                 continue
             # 场景状态：如果CD中，开始加油
             if current_scene == DokanScene.RYOU_DOKAN_SCENE_CD:
+                self.device.reset_static_screen()
                 self.switch_soul_in_dokan()
 
                 self.device.stuck_record_clear()

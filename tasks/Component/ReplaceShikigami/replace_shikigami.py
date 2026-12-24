@@ -21,7 +21,7 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
             self.screenshot()
         return self.appear(self.I_RS_RECORDS_SHIKI, interval=0.5)
 
-    def switch_shikigami_class(self, shikigami_class: ShikigamiClass = ShikigamiClass.N):
+    def switch_shikigami_class(self, shikigami_class: ShikigamiClass = ShikigamiClass.N, *, guard_timeout=None):
         """
         要求在式神育成的界面
         切换分类
@@ -46,7 +46,10 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
         check_selected = match_selected[shikigami_class]
         check_click = match_click[shikigami_class]
         # 选择式神的种类
+        deadline = time.monotonic() + guard_timeout if guard_timeout else None
         while 1:
+            if deadline and time.monotonic() >= deadline:
+                return False
             self.screenshot()
 
             if self.appear(check_selected):
@@ -60,9 +63,12 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
                 self.click(check_click, interval=2)
                 continue
             self.wait_animate_stable(rule=self.C_SHIKIGAMI_SWITCH_1, interval=0.8)
+            if deadline and not self.appear(self.I_RS_RECORDS_SHIKI):
+                continue
             if self.click(self.C_SHIKIGAMI_SWITCH_1, interval=3.5):
                 continue
         logger.info('Select shikigami class: %s' % shikigami_class)
+        return True
 
     def unset_shikigami_max_lv(self):
         """
@@ -78,7 +84,7 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
                 self.appear_then_click(self.I_RS_LEVEL_MAX, interval=0.5)
         logger.info('Unset all shikigami max lv')
 
-    def set_shikigami(self, shikigami_order: int = 7, stop_image: RuleImage = None):
+    def set_shikigami(self, shikigami_order: int = 7, stop_image: RuleImage = None, *, friend_left=None):
         """
         要求在式神育成的界面
         选择式神 1-7
@@ -95,6 +101,8 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
                         6: self.C_SHIKIGAMI_LEFT_6,
                         7: self.C_SHIKIGAMI_LEFT_7}
         click_match = _click_match[shikigami_order]
+        if friend_left is not None:
+            return self._place_friend_card(click_match, stop_image, friend_left)
         TIMEOUT_SEC = 120          # 超时时长（秒）
         start_time = time.time()   # 记录起始时间
         click_interval_timer = Timer(1.5).start()  # 点击选择式神间隔
@@ -133,6 +141,41 @@ class ReplaceShikigami(BaseTask, ReplaceShikigamiAssets):
                 self.appear_then_click(self.I_U_CONFIRM_ALTERNATE, interval=1.5)
                 continue
         logger.info('Set shikigami: %d' % shikigami_order)
+
+    def _place_friend_card(self, card, slot, left):
+        deadline = time.monotonic() + 16
+        next_click = time.monotonic() + 0.6
+        attempts = 0
+        while time.monotonic() < deadline:
+            self.screenshot()
+            if attempts:
+                confirm = next((button for button in (
+                    self.I_U_CONFIRM_SMALL, self.I_UI_CONFIRM, self.I_UI_CONFIRM_SAMLL,
+                    self.I_U_CONFIRM_ALTERNATE) if self.appear(button)), None)
+                if confirm is not None:
+                    self.appear_then_click(confirm, interval=1)
+                    next_click = time.monotonic() + 2
+                    continue
+                if self.appear_then_click(self.I_U_CIRCLE_ALTERNATE, interval=2):
+                    continue
+            if time.monotonic() < next_click or not self.appear(self.I_RS_RECORDS_SHIKI):
+                continue
+            if not self.appear(slot):
+                if attempts:
+                    break
+                if slot is not left and self.appear(left):
+                    logger.info('右侧被占，改点左侧寄养位')
+                    self.click(left)
+                    slot = left
+                    next_click = time.monotonic() + 0.6
+                continue
+            if attempts >= 3:
+                break
+            self.click(card)
+            attempts += 1
+            next_click = time.monotonic() + 2
+        logger.info(f'已尝试选择式神 {attempts} 次，返回核实寄养时间')
+        return attempts > 0
 
     def detect_no_shikigami(self) -> bool:
         self.screenshot()

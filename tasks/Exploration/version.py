@@ -54,6 +54,9 @@ def highlight(image):
 
 class HighlightGif(RuleGif):
     def pre_process(self, image):
+        # 两种匹配都会在预处理后从首帧读取搜索范围。
+        height, width = image.shape[:2]
+        self.roi_back = self.targets[0].roi_back = (0, 0, width, height)
         return highlight(image)
 
     def match_with_multi_scale(self, image, threshold=None, scale_range=(0.8, 1.1, 0.05)):
@@ -67,13 +70,12 @@ class HighLight(BaseTask, ExplorationAssets):
 
     @cached_property
     def TEMPLATE_GIF(self) -> HighlightGif:
-        return HighlightGif(
-            targets=[
-                self.I_LIGHT1, self.I_LIGHT2, self.I_LIGHT3, self.I_LIGHT4, self.I_LIGHT5,
-                self.I_LIGHT6, self.I_LIGHT7, self.I_LIGHT8, self.I_LIGHT9, self.I_LIGHT10,
-                self.I_LIGHT11, self.I_LIGHT12, self.I_LIGHT13, self.I_LIGHT14,
-            ],
-        )
+        targets = [
+            self.I_LIGHT1, self.I_LIGHT2, self.I_LIGHT3, self.I_LIGHT4, self.I_LIGHT5,
+            self.I_LIGHT6, self.I_LIGHT7, self.I_LIGHT8, self.I_LIGHT9, self.I_LIGHT10,
+            self.I_LIGHT11, self.I_LIGHT12, self.I_LIGHT13, self.I_LIGHT14,
+        ]
+        return HighlightGif(targets=targets)
 
 
 if __name__ == '__main__':

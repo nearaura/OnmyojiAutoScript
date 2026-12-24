@@ -24,30 +24,53 @@ class Special(Buy, MallNavbar):
             return
 
         self._enter_special()
-        # 向下滑找到购买的物品
-        totem_bought, medium_bought, low_bought = False, False, False
-        while 1:
+        if con.totem_pass and self._find_special_item(self.I_SP_BUY_TOTEM):
+            self._special_totom(con.totem_pass)
+        self._buy_discs(self.I_SP_BUY_MEDIUM, con.medium_bondling_discs)
+        self._buy_discs(self.I_SP_BUY_LOW, con.low_bondling_discs)
+        self.screenshot()
+        if self.appear(self.I_BUY_PLUS):
+            self._buy_cancel(self.I_BUY_PLUS)
+
+    def _find_special_item(self, target: RuleImage) -> bool:
+        # 领奖后可能仍停留在数量弹窗，也可能已回到货架顶部。
+        self.screenshot()
+        if self.appear(self.I_BUY_PLUS):
+            if not self._buy_cancel(self.I_BUY_PLUS):
+                return False
+            time.sleep(0.5)
+        for attempt in range(6):
             self.screenshot()
-            if not totem_bought and self.appear(self.I_SP_BUY_TOTEM):
-                self._special_totom(con.totem_pass)
-                totem_bought = True
-            if not medium_bought and self.appear(self.I_SP_BUY_MEDIUM):
-                self._special_medium(con.medium_bondling_discs)
-                medium_bought = True
-            if not low_bought and self.appear(self.I_SP_BUY_LOW):
-                self._special_low(con.low_bondling_discs)
-                low_bought = True
-
-            if totem_bought and medium_bought and low_bought:
-                logger.info('All bought')
+            if self.appear(target):
+                return True
+            if attempt == 5 or self.appear(self.I_SP_SWIPE_CHECK):
                 break
-            if self.appear(self.I_SP_SWIPE_CHECK) or self.appear(self.I_SOLD_OUT):
-                # 如果滑动到底了
-                logger.info('Swipe to bottom')
-                break
+            if not self.appear(self.I_SIDE_CHECK_SPECIAL):
+                logger.warning('Special shop not visible, stop searching')
+                return False
+            self.swipe(self.S_SP_DOWN)
+            time.sleep(2)
+        logger.warning(f'Special shop: cannot find {target.name}, skip')
+        return False
 
-            if self.swipe(self.S_SP_DOWN, interval=2):
-                time.sleep(2)
+    def _buy_discs(self, target: RuleImage, requested: int):
+        expected = None
+        while requested > 0:
+            if not self._find_special_item(target):
+                return
+            remain = self._special_check_remain(target)
+            if remain <= 0 or (expected is not None and remain != expected):
+                logger.warning(f'{target.name}: remaining {remain}, expected {expected}, stop buying')
+                return
+            # 每轮最多 20 个，尾批只买配置要求的数量。
+            batch = min(requested, remain, 20)
+            logger.info(f'{target.name}: buy {batch}, remaining before purchase: {remain}')
+            if not self.buy_more(target, batch, exact_quantity=True, select_max=(batch == 20)):
+                logger.warning(f'{target.name}: purchase not confirmed, stop buying')
+                return
+            expected = remain - batch
+            requested = min(requested - batch, expected)
+            time.sleep(0.5)
 
     def _special_totom(self, totem_pass: bool):
         """
@@ -72,78 +95,6 @@ class Special(Buy, MallNavbar):
         self.buy_more(self.I_SP_BUY_TOTEM)
         time.sleep(1)
 
-    def _special_medium(self, buy_number: int = 10):
-        """
-        购买中级盘，要求必须下滑出现中级盘
-        :return:
-        """
-        logger.hr('Buy medium', 3)
-        if buy_number <= 0:
-            logger.info('Buy medium is disabled')
-            return
-        # 检查剩余数量
-        remain_number = self._special_check_remain(self.I_SP_BUY_MEDIUM)
-        if remain_number < buy_number:
-            logger.warning(f'Medium is not enough: {remain_number}')
-            if remain_number <= 0:
-                logger.warning('Medium remain is empty')
-                return
-            buy_number = remain_number
-        # 用金币买的没必要再检查金币
-        # 购买 , 中级盘一次最多购买20个
-        buy_max = 20
-        logger.info(f'Buy number is {buy_number}')
-        if buy_number >= buy_max:
-            buy_cycles_number = buy_number // buy_max
-            buy_res_number = buy_number % buy_max
-        else:
-            buy_cycles_number = None
-            buy_res_number = buy_number
-
-        if buy_cycles_number:
-            for i in range(buy_cycles_number):
-                self.buy_more(self.I_SP_BUY_MEDIUM)
-                time.sleep(0.5)
-        if buy_res_number:
-            self.buy_more(self.I_SP_BUY_MEDIUM, buy_res_number)
-            time.sleep(0.5)
-
-    def _special_low(self, buy_number: int = 10):
-        """
-        购买低级盘，要求必须下滑出现低级盘
-        :return:
-        """
-        logger.hr('Buy low', 3)
-        if buy_number <= 0:
-            logger.info('Buy low is disabled')
-            return
-        # 检查剩余数量
-        remain_number = self._special_check_remain(self.I_SP_BUY_LOW)
-        if remain_number < buy_number:
-            logger.warning(f'Low is not enough: {remain_number}')
-            if remain_number <= 0:
-                logger.warning('Low remain is empty')
-                return
-            buy_number = remain_number
-        # 用金币买的没必要再检查金币
-        # 购买 , 低级级盘一次最多购买20个
-        buy_max = 20
-        logger.info(f'Buy number is {buy_number}')
-        if buy_number >= buy_max:
-            buy_cycles_number = buy_number // buy_max
-            buy_res_number = buy_number % buy_max
-        else:
-            buy_cycles_number = None
-            buy_res_number = buy_number
-        if buy_cycles_number:
-            for i in range(buy_cycles_number):
-                if not self.buy_more(self.I_SP_BUY_LOW):
-                    return
-                time.sleep(0.5)
-        if buy_res_number:
-            self.buy_more(self.I_SP_BUY_LOW, buy_res_number)
-            time.sleep(0.5)
-
     def _special_check_remain(self, target: RuleImage):
         """
         检查这个种类的剩余， 要求必须这个出现在当前的页面
@@ -159,6 +110,8 @@ class Special(Buy, MallNavbar):
         # logger.info(f'上中点是：{upper_midpoint}')
         # logger.info(f'数字的ROI是: {self.O_SP_RES_NUMBER.roi}')
         result = self.O_SP_RES_NUMBER.ocr(self.device.image)
+        if not result:
+            return 0
         # https://github.com/runhey/OnmyojiAutoScript/issues/1400
         result = (result.replace('？', '2').replace('?', '2')
                   .replace(':', '：').replace('火', '次')

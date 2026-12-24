@@ -2,7 +2,7 @@
 # @author runhey
 # github https://github.com/runhey
 from time import sleep
-from datetime import datetime
+from datetime import timedelta
 
 from module.logger import logger
 from module.exception import TaskEnd, GameStuckError
@@ -29,8 +29,10 @@ class ScriptTask(OrochiScriptTask, TrueOrochiAssets):
         # 玩法tab的八岐大蛇模块在场说明本周还有次数，消失说明本周已打完
         self.goto_page(page_gameplay)
         if not self.appear(self.I_ST_MODULE):
-            logger.warning('True orochi module absent, no attempts left this week')
-            self.check_times(True)
+            target = self.config.true_orochi.scheduler.next_run + timedelta(weeks=1)
+            logger.info(f'True orochi module absent, no attempts left this week. Next check: {target}')
+            # 跳过通用强制运行时间和随机延迟，避免覆盖下周的复查时间。
+            self.set_next_run(task='TrueOrochi', server=False, target=target)
             raise TaskEnd('TrueOrochi')
 
         # 御魂切换方式一
@@ -193,7 +195,7 @@ class ScriptTask(OrochiScriptTask, TrueOrochiAssets):
         """
         interval = self.config.true_orochi.scheduler.success_interval if battle \
             else self.config.true_orochi.scheduler.failure_interval
-        self.set_next_run(task='TrueOrochi', target=datetime.now() + interval)
+        self.set_next_run(task='TrueOrochi', target=self.start_time + interval, todo_completed=battle)
 
     def run_true_orochi(self) -> bool:
         pass

@@ -1,7 +1,46 @@
+import time
+from datetime import datetime
+
+from module.logger import logger
 from tasks.Exploration.assets import ExplorationAssets
 from tasks.GameUi.assets import GameUiAssets
 from tasks.GameUi.page import all_of, page_exploration
 from tasks.GameUi.page_definition import Page
+
+
+def queue_personal_realm_raid_for_other_tasks(task) -> bool:
+    """Queue personal Realm Raid when another task reaches the exploration map."""
+    task_name = task.get_task_name()
+    if task_name in ('Exploration', 'RealmRaid'):
+        return False
+    if getattr(task, '_personal_realm_raid_queued_from_world_map', False):
+        return False
+    if task.appear(ExplorationAssets.I_E_EXPLORATION_CLICK):
+        logger.info('当前是探索章节入口页，跳过个人突破票数检测')
+        return False
+
+    cu, _, total = ExplorationAssets.O_REALM_RAID_NUMBER.ocr(task.device.image)
+    if total == 0:
+        for retry in range(1, 4):
+            time.sleep(0.3)
+            task.screenshot()
+            cu, _, total = ExplorationAssets.O_REALM_RAID_NUMBER.ocr(task.device.image)
+            logger.info(f'探索地图突破券识别重试 {retry}/3：{cu}/{total}')
+            if total != 0:
+                break
+        if total == 0:
+            logger.warning('探索地图突破券数量识别失败，跳过个人突破检测')
+            return False
+
+    logger.info(f'探索地图突破券数量：{cu}/{total}')
+    if cu <= 15:
+        logger.info('突破券未超过 15 张，暂不拉起个人突破')
+        return False
+
+    logger.info(f'{task_name}经过探索世界地图且突破券超过 15 张，立即安排个人突破任务')
+    task.set_next_run(task='RealmRaid', success=False, finish=False, server=False, target=datetime.now())
+    task._personal_realm_raid_queued_from_world_map = True
+    return True
 
 
 def inherit_transitions(source: Page, *targets: Page) -> None:
@@ -30,6 +69,9 @@ def inherit_transitions(source: Page, *targets: Page) -> None:
 page_mainline = Page(all_of(GameUiAssets.I_CHECK_EXPLORATION, ExplorationAssets.I_CHECK_MAIN_TITLE), priority=60)
 # 探索大地图 · 玩法 tab（"御魂"标题锚点）
 page_gameplay = Page(all_of(GameUiAssets.I_CHECK_EXPLORATION, ExplorationAssets.I_CHECK_PLAY_TITLE), priority=60)
+page_exploration.add_enter_success_hooks(queue_personal_realm_raid_for_other_tasks)
+page_mainline.add_enter_success_hooks(queue_personal_realm_raid_for_other_tasks)
+page_gameplay.add_enter_success_hooks(queue_personal_realm_raid_for_other_tasks)
 
 # 大地图 tab 互切（固定坐标点击，幂等）
 page_mainline.connect(page_gameplay, ExplorationAssets.C_CLICK_PALY_TITLE, key="page_mainline->page_gameplay")

@@ -82,6 +82,12 @@ class SwitchSoul(BaseTask, SwitchSoulAssets):
                 break
             if self.appear(self.I_SOU_SWITCH_4):
                 break
+            if self.appear(self.I_SOU_SWITCH_5):
+                break
+            if self.appear(self.I_SOU_SWITCH_6):
+                break
+            if self.appear(self.I_SOU_SWITCH_7):
+                break
             if self.appear(self.I_SOU_TEAM_PRESENT):
                 break
             if self.appear(self.I_SOUL_PRESET):
@@ -91,67 +97,92 @@ class SwitchSoul(BaseTask, SwitchSoulAssets):
 
     def switch_soul_one(self, group: int, team: int) -> None:
         """
-        设置一个队伍的预设御魂
-        :param group: 只能是[1-7]
-        :param team: 只能是[1-4]
-        :return:
+        设置一个队伍的预设御魂。
+        :param group: 御魂分组 [1-7]
+        :param team: 队伍序号 [1-7]；1-4 在列表顶部，5-7 在列表底部
         """
+        group_assets = {
+            1: (self.C_SOU_GROUP_1, self.I_SOU_CHECK_GROUP_1),
+            2: (self.C_SOU_GROUP_2, self.I_SOU_CHECK_GROUP_2),
+            3: (self.C_SOU_GROUP_3, self.I_SOU_CHECK_GROUP_3),
+            4: (self.C_SOU_GROUP_4, self.I_SOU_CHECK_GROUP_4),
+            5: (self.C_SOU_GROUP_5, self.I_SOU_CHECK_GROUP_5),
+            6: (self.C_SOU_GROUP_6, self.I_SOU_CHECK_GROUP_6),
+            7: (self.C_SOU_GROUP_7, self.I_SOU_CHECK_GROUP_7),
+        }
+        top_page_team_assets = {
+            1: self.I_SOU_SWITCH_1,
+            2: self.I_SOU_SWITCH_2,
+            3: self.I_SOU_SWITCH_3,
+            4: self.I_SOU_SWITCH_4,
+        }
+        bottom_page_team_assets = {
+            5: self.I_SOU_SWITCH_5,
+            6: self.I_SOU_SWITCH_6,
+            7: self.I_SOU_SWITCH_7,
+        }
 
-        def get_group_assets(group: int) -> tuple:
-            match = {
-                1: tuple([self.C_SOU_GROUP_1, self.I_SOU_CHECK_GROUP_1]),
-                2: tuple([self.C_SOU_GROUP_2, self.I_SOU_CHECK_GROUP_2]),
-                3: tuple([self.C_SOU_GROUP_3, self.I_SOU_CHECK_GROUP_3]),
-                4: tuple([self.C_SOU_GROUP_4, self.I_SOU_CHECK_GROUP_4]),
-                5: tuple([self.C_SOU_GROUP_5, self.I_SOU_CHECK_GROUP_5]),
-                6: tuple([self.C_SOU_GROUP_6, self.I_SOU_CHECK_GROUP_6]),
-                7: tuple([self.C_SOU_GROUP_7, self.I_SOU_CHECK_GROUP_7]),
-            }
-            return match[group]
+        if group not in group_assets:
+            raise ValueError('Switch soul_one group must be in [1-7]')
+        if team < 1 or team > 7:
+            raise ValueError('Switch soul_one team must be in [1-7]')
 
-        def get_team_asset(team: int):
-            match = {
-                1: self.I_SOU_SWITCH_1,
-                2: self.I_SOU_SWITCH_2,
-                3: self.I_SOU_SWITCH_3,
-                4: self.I_SOU_SWITCH_4,
-            }
-            return match[team]
-
-        # 滑动至分组最上层(分組過多, 导致第一个分组显示不全)
-        cur_text = ""
-        while 1:
+        # 滑动至分组最上层，避免目标分组被列表滚动位置影响。
+        cur_text = None
+        for _ in range(12):
             self.screenshot()
-            compare1 = self.O_SS_GROUP_NAME.detect_and_ocr(self.device.image)
-            ocr_text = str([result.ocr_text for result in compare1])
-            # 相等时 滑动到最上层
+            compare = self.O_SS_GROUP_NAME.detect_and_ocr(self.device.image)
+            ocr_text = str([result.ocr_text for result in compare])
             if cur_text == ocr_text:
                 break
             cur_text = ocr_text
-            # 向上滑动
-            self.swipe(self.S_SS_GROUP_SWIPE_UP, 1.5)
-            # 等待滑动动画
+            self.swipe(self.S_SS_GROUP_SWIPE_UP)
             sleep(0.5)
+        else:
+            raise RuntimeError('Could not confirm group list reached the top')
 
-        if group < 1 or group > 7:
-            raise ValueError('Switch soul_one group must be in [1-7]')
-        if team < 1 or team > 4:
-            raise ValueError('Switch soul_one team must be in [1-4]')
-        # 这一步是选择组
-        target_click, target_check = get_group_assets(group)
-        # while 1:
-        #     self.screenshot()
-        #     if self.click(target_click, interval=1):
-        #         continue
-        #     if self.appear(target_check):
-        #         break
-        # 2023.8.5 修改为无反馈的点击切换
-        for i in range(2):
+        # 选择分组。
+        target_click, _ = group_assets[group]
+        for _ in range(2):
             self.click(target_click)
             sleep(0.5)
-        # 点击队伍
-        target_team = get_team_asset(team)
-        for i in range(3):
+
+        # 数字模式按固定页面和固定槽位选择，不使用队伍名称 OCR。
+        # 先回到顶部（1-4），再按需滑到底部（5-7）。
+        self.swipe(self.S_SS_TEAM_SWIPE_DOWN)
+        sleep(0.7)
+        if team <= 4:
+            visible_team = team
+            logger.info(f'Team {team} is on the top team page')
+        else:
+            # 滑到列表底部。OCR 仅用于判断列表是否还在移动，实际选择仍点击固定槽位。
+            last_team_text = None
+            bottom_reached = False
+            scroll_moved = False
+            for _ in range(6):
+                self.screenshot()
+                results = self.O_SS_TEAM_NAME.detect_and_ocr(self.device.image)
+                now_team_text = str([result.ocr_text for result in results])
+                if not results:
+                    raise RuntimeError('Could not read team list while scrolling to the bottom')
+                if last_team_text == now_team_text:
+                    if not scroll_moved:
+                        raise RuntimeError(f'Team {team} is not present; the team list did not move')
+                    bottom_reached = True
+                    break
+                if last_team_text is not None:
+                    scroll_moved = True
+                last_team_text = now_team_text
+                self.swipe(self.S_SS_TEAM_SWIPE_UP)
+                sleep(0.7)
+            if not bottom_reached:
+                raise RuntimeError('Could not confirm team list reached the bottom')
+            visible_team = team - 4
+            logger.info(f'Team {team} is on the bottom team page, fixed slot {visible_team}')
+
+        target_team = (top_page_team_assets[team] if team <= 4 else bottom_page_team_assets[team])
+        clicked = False
+        for _ in range(3):
             sleep(0.8)
             self.screenshot()
             if self.appear(self.I_UI_CONFIRM):
@@ -163,10 +194,13 @@ class SwitchSoul(BaseTask, SwitchSoulAssets):
                     if not self.appear(self.I_UI_CONFIRM):
                         break
                 continue
-            if not self.appear_then_click(target_team, interval=3):
-                logger.warning(f'Click team {team} failed in group {group}')
-        # 兜底若还出现确认按钮则点击
+            if self.appear_then_click(target_team, interval=3):
+                clicked = True
+
+        # 兜底若还出现确认按钮则点击。
         self.ui_click_until_disappear(self.I_UI_CONFIRM)
+        if not clicked:
+            raise RuntimeError(f'Click team {team} failed in group {group}; soul preset was not switched')
         logger.info(f'Switch soul_one group {group} team {team}')
 
     def switch_souls(self, target: tuple or list[tuple]) -> None:

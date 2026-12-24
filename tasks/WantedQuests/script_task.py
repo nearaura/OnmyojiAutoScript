@@ -21,7 +21,7 @@ from tasks.GameUi.page import page_main, page_exploration, page_shikigami_record
 from tasks.Secret.script_task import ScriptTask as SecretScriptTask
 from tasks.WantedQuests.assets import WantedQuestsAssets
 from tasks.WantedQuests.config import CooperationType, CooperationSelectMask
-from tasks.WantedQuests.explore import WQExplore, ExploreWantedBoss
+from tasks.WantedQuests.explore import WQExplore, ExploreWantedBoss, ExploreSearchExhausted
 
 
 def _read_location_info(rule: RuleOcr, image):
@@ -38,11 +38,11 @@ def _read_location_info(rule: RuleOcr, image):
 
 
 class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
-    want_strategy_excluding: list[list] = []  # 不需要执行的
     # 追踪界面(显示"前往"按钮的界面,左上角位置,神秘任务不好使)显示以下名称时,任务不再执行
     unwanted_boss_name_list: list = []
 
     def run(self):
+        self.want_strategy_excluding = set()
         con = self.config.model.wanted_quests
         unwanted_boss_names = con.wanted_quests_config.unwanted_boss_names
         if unwanted_boss_names is not None and unwanted_boss_names != '':
@@ -66,7 +66,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             # 无法完成预处理 很有可能你已经完成了悬赏任务
             logger.warning('Cannot pre-work')
             logger.warning('You may have completed the reward task')
-            self.next_run()
+            self.next_run(completed=False)
             raise TaskEnd('WantedQuests')
 
         self.screenshot()
@@ -96,6 +96,11 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             if re == -2:
                 logger.info("no actionable wanted quests remained")
                 break
+            if re == -3:
+                logger.warning('Chapter menu detected while reading quests, returning to map')
+                self._return_to_wanted_map()
+                error_count = 0
+                continue
             if re == -1:
                 error_count += 1
                 # 没找到任务 尝试上滑
@@ -111,10 +116,10 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
         self.next_run()
         raise TaskEnd('WantedQuests')
 
-    def next_run(self):
+    def next_run(self, completed=True):
         before_end: time = self.get_config().before_end
         if before_end == time(hour=0, minute=0, second=0):
-            self.set_next_run(task='WantedQuests', success=True, finish=True)
+            self.set_next_run(task='WantedQuests', success=True, finish=False, todo_completed=completed)
             return
         time_delta = timedelta(hours=-before_end.hour, minutes=-before_end.minute, seconds=-before_end.second)
         now_datetime = datetime.now()
@@ -131,7 +136,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             # 如果是在0点到5点之间，那就设定下一次运行的时间为今天的18点 + before_end
             next_run_datetime = datetime.combine(now_datetime.date(), time(hour=18))
             next_run_datetime = next_run_datetime + time_delta
-        self.set_next_run(task='WantedQuests', target=next_run_datetime)
+        self.set_next_run(task='WantedQuests', target=next_run_datetime, todo_completed=completed)
 
     def pre_work(self):
         """
@@ -242,6 +247,23 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
         self.ui_click_until_smt_disappear(self.I_UI_BACK_RED, stop=self.I_WQ_TRACE_ONE_CHECK_OPENED,
                                           interval=1.5)
 
+    def _untrack_and_close(self):
+        timeout = Timer(15).start()
+        closing = False
+        while not timeout.reached():
+            self.screenshot()
+            if self.appear(self.I_TRACE_FALSE):
+                closing = True
+            elif not self.appear(self.I_TRACE_TRUE):
+                if self.appear(self.I_CHECK_EXPLORATION) and self.appear(self.I_EXPLORATION_GOTO_SOUL_ZONE):
+                    return
+                continue
+            if closing:
+                self.appear_then_click(self.I_UI_BACK_RED, interval=2)
+            else:
+                self.appear_then_click(self.I_TRACE_TRUE, interval=2)
+        raise RuntimeError('Wanted quest details still open or world map not confirmed')
+
     def execute_mission(self, ocr, num_want: int, num_challenge: int):
         """
 
@@ -315,7 +337,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
         if not self.appear(self.I_GOTO_1):
             # 如果没有出现 '前往'按钮， 那就是这个可能是神秘任务但是没有解锁
             logger.warning('This is a secret mission but not unlock')
-            self.ui_click(self.I_TRACE_TRUE, self.I_TRACE_FALSE)
+            self._untrack_and_close()
             return False
         # 跳过不想打的
         monster_name = self.O_WQ_MONSTER_TYPE.detect_text(self.device.image)
@@ -323,7 +345,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
         if any(name in monster_name for name in self.unwanted_boss_name_list):
             #
             logger.warning(f'unwanted {monster_name}')
-            self.ui_click(self.I_TRACE_TRUE, self.I_TRACE_FALSE)
+            self._untrack_and_close()
             return False
 
         info_wq_list = []
@@ -331,10 +353,15 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             info_wq = extract_info(i)
             if info_wq:
                 info_wq_list.append(info_wq)
-        info_wq_list = [item for item in info_wq_list if item not in self.want_strategy_excluding]
+        # 同一悬赏剩余数量减少时允许重进。忽略章节名前的 OCR 杂字符。
+        def strategy_key(item):
+            destination = re.sub(r'^.*?(?=第)', '', item[1]) if item[5] == '探索' else item[1]
+            return monster_name, num_want, item[5], destination
+
+        info_wq_list = [item for item in info_wq_list if strategy_key(item) not in self.want_strategy_excluding]
         if not info_wq_list:
             logger.warning('No wanted quests can be challenged')
-            self.ui_click(self.I_TRACE_TRUE, self.I_TRACE_FALSE)
+            self._untrack_and_close()
             return False
         # sort
         info_wq_list.sort(key=lambda x: x[0])
@@ -347,7 +374,10 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             func(goto_button, do_number)
         except ExploreWantedBoss:
             logger.warning('The extreme case. The quest only needs to challenge one final boss, so skip it')
-            self.want_strategy_excluding.append(info_wq_list[0])
+            self.want_strategy_excluding.add(strategy_key(info_wq_list[0]))
+        except ExploreSearchExhausted:
+            logger.info(f'Three swipes exhausted at {destination}, recheck progress (previous remaining: {num_want})')
+            self.want_strategy_excluding.add(strategy_key(info_wq_list[0]))
 
     def challenge(self, goto_btn, num):
         self.ui_click(goto_btn, self.I_WQC_FIRE)
@@ -658,6 +688,8 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             return [x, y, w, h]
 
         res_list = self.O_WQ_TEXT_ALL.detect_and_ocr(img)
+        if self._chapter_menu_visible(res_list):
+            return -3, -3, -3, [0, 0, 0, 0]
         import re
         reg_time = re.compile(r'^([01]?[0-9]|2[0-3]):([0-5]?[0-9]):?([0-5]?[0-9])?$')
         reg_fengyin = re.compile(r'.*[封|野]印.*')

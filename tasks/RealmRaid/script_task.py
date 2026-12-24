@@ -33,13 +33,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         如果没有票了，那么就返回False
         :return:
         """
-        self.wait_until_appear(self.I_BACK_RED)
-        self.screenshot()
-        cu, res, total = self.O_NUMBER.ocr(self.device.image)
-        if cu == 0 and cu + res == total:
-            logger.warning(f'Execute round failed, no ticket')
-            return False
-        return True
+        return self.check_ticket()
 
     def medal_fire(self) -> bool:
         """
@@ -299,18 +293,29 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             logger.warning(f'It is not a valid base {base}')
             base = 0
         self.wait_until_appear(self.I_BACK_RED)
-        self.screenshot()
-        cu, res, total = self.O_NUMBER.ocr(self.device.image)
-
-        if total == 0:
-            self.reward_detect_click(True)
-            # 增加出现聊天框遮挡，处理奖励之后，重新识别票数
+        retries = 0
+        zero_seen = False
+        while True:
+            self.screenshot()
             cu, res, total = self.O_NUMBER.ocr(self.device.image)
-        if cu == 0 and cu + res == total:
-            logger.warning(f'Execute raid failed, no ticket')
+            # Empty OCR returns (0, 0, 0), which also satisfies cu + res == total.
+            valid = total == 30 and 0 <= cu <= total and cu + res == total
+            if valid and (cu > 0 or zero_seen):
+                break
+            zero_seen = valid and cu == 0
+            retries += 1
+            delay = 1 if retries <= 5 else 3
+            logger.warning(f'RealmRaid ticket OCR {cu}/{total}, retry {retries} '
+                           f'in {delay}s on current page')
+            if not valid:
+                self.appear_then_click(self.I_SOUL_RAID, interval=1.5)
+            time.sleep(delay)
+
+        if cu == 0:
+            logger.warning('Execute raid failed, no ticket (confirmed twice)')
             return False
-        elif cu + res == total and cu < base:
-            logger.warning(f'Execute raid failed, ticket is not enough')
+        if cu < base:
+            logger.warning(f'Execute raid failed, ticket {cu} below base {base}')
             return False
         return True
 

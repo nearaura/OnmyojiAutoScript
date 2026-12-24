@@ -1,12 +1,12 @@
 [
   {
     "itemName": "check_main",
-    "imageName": "page_check_main.png",
-    "roiFront": "807,108,76,45",
-    "roiBack": "49,98,1033,74",
+    "imageName": "page_main_goto_town.png",
+    "roiFront": "706,249,61,57",
+    "roiBack": "200,120,951,298",
     "method": "Template matching",
-    "threshold": 0.95,
-    "description": "庭院标志"
+    "threshold": 0.85,
+    "description": "庭院町中牌标志"
   },
   {
     "itemName": "main_scroll_close",

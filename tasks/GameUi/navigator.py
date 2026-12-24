@@ -520,9 +520,13 @@ class GameUi(BaseTask, GameUiAssets):
         # 町中入口图标可能因动画或皮肤变化无法通过模板识别。只有在
         # 重新确认当前页仍为 town，且目标动作具有固定图标区域时，
         # 才机械点击一次 roi_front 中心作为保底。
+        has_fixed_position_fallback = (
+            source.key == "page_town"
+            or (source.key == "page_main" and destination.key == "page_town")
+        )
         if (
             not action_done
-            and source.key == "page_town"
+            and has_fixed_position_fallback
             and isinstance(transition.action, (RuleImage, RuleGif))
             and self.confirm_page(source, skip_first_screenshot=False)
         ):
@@ -530,15 +534,15 @@ class GameUi(BaseTask, GameUiAssets):
             click_x = x + width // 2
             click_y = y + height // 2
             logger.warning(
-                "Town target was not recognized; use one fixed-position "
-                f"fallback click: action={self._action_name(transition.action)}, "
-                f"position=({click_x}, {click_y})"
+                "Navigation target was not recognized; use one fixed-position "
+                f"fallback click: transition={transition.key}, "
+                f"action={self._action_name(transition.action)}, position=({click_x}, {click_y})"
             )
             self.device.click(
                 x=click_x,
                 y=click_y,
                 control_name=(
-                    f"TOWN_FALLBACK_{self._action_name(transition.action)}"
+                    f"NAV_FALLBACK_{self._action_name(transition.action)}"
                 ),
             )
             action_done = True

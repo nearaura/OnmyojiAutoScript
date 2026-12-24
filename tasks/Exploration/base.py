@@ -130,7 +130,7 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             self.exp_50(is_open=False)
             self.exp_100(is_open=False)
             self.close_buff()
-        self.set_next_run(task='Exploration', success=True, finish=False)
+        self.set_next_run(task='Exploration', success=True, finish=True)
         raise TaskEnd
 
     # 打开指定的章节：
@@ -383,7 +383,8 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         # 设置下次执行行时间
         logger.info("RealmRaid and Exploration  set_next_run !")
         next_run = datetime.now() + con_scrolls.scrolls_cd
-        self.set_next_run(task='Exploration', success=False, finish=False, target=next_run)
+        # 只传绘卷目标时间，避免调度器再与失败间隔取较早值。
+        self.set_next_run(task='Exploration', target=next_run)
         self.set_next_run(task='RealmRaid', success=False, finish=False, server=False, target=datetime.now())
         self.set_next_run(task='MemoryScrolls', success=False, finish=False, target=datetime.now())
         raise TaskEnd

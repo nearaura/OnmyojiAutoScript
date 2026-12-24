@@ -1180,8 +1180,10 @@ class BattleWait(BaseTask, GeneralBattleAssets):
         if state.click_stage_2 is None:
             state.click_stage_2 = PerBattleSuccess.reward_exclude_click(self, pri.options.excludes_2, name='reward_exclude_click_2')
 
-        if self.appear_then_click(self.I_WIN, interval=0.8):
-            self.click(state.click_stage_1)
+        if self.appear(self.I_WIN):
+            # GB_WIN also matches the victory summary page. Advance that page
+            # alone and wait for the next frame before reward-area clicks.
+            self.appear_then_click(self.I_WIN, interval=0.8)
             return HookSignal.CONTINUE
         appear_ghost, appear_reward, appear_gold, appear_skin = (
             self.appear(self.I_GREED_GHOST),

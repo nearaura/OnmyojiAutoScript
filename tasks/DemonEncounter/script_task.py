@@ -50,7 +50,7 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
         # 顶部"今日挑战次数:X/1"检测, 0/1表示今日已打过, 直接结束
         if self.check_challenge_done():
             logger.info('Challenge count 0/1, already challenged today')
-            self.set_next_run(task='DemonEncounter', success=False, finish=False)
+            self.set_next_run(task='DemonEncounter', success=False, finish=False, todo_completed=True)
             raise TaskEnd('DemonEncounter')
         self.execute_lantern()
         self.execute_boss()
@@ -81,7 +81,12 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
         else:
             group, team = getattr(self.conf.demon_soul_config, self.boss_type).split(",")
         if group and team:
-            self.run_switch_soul_by_name(group, team)
+            if group.isdecimal() and team.isdecimal():
+                logger.info(f'Switch soul by number: group[{group}], team[{team}]')
+                self.run_switch_soul((int(group), int(team)))
+            else:
+                logger.info(f'Switch soul by name: group[{group}], team[{team}]')
+                self.run_switch_soul_by_name(group, team)
             return
         logger.error(f'Unknown switch soul conf: group[{group}], team[{team}]')
 
@@ -195,7 +200,7 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
                     break
                 if boss_fire_count >= 5:
                     logger.warning('Boss battle already done')
-                    self.set_next_run(task='DemonEncounter', success=False, finish=True, server=True)
+                    self.set_next_run(task='DemonEncounter', success=False, finish=False, server=True)
                     self.ui_click_until_disappear(self.I_UI_BACK_RED)
                     raise TaskEnd('DemonEncounter')
 
@@ -226,12 +231,14 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
             if self.appear(self.I_BOSS_DONE_CHECK):
                 break
             if self.appear(self.I_BOSS_GATHER):
+                self.device.reset_static_screen()
                 self.device.stuck_record_clear()
                 self.device.stuck_record_add('BATTLE_STATUS_S')
                 logger.info('Boss Gathering...')
                 sleep(2)
                 continue
             if self.appear(self.I_BOSS_WAIT):
+                self.device.reset_static_screen()
                 logger.info('Boss battle failed, waiting for 2 seconds...')
                 sleep(2)
                 continue

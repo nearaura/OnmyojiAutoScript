@@ -82,6 +82,15 @@ SplitPanel{
             }
             setLoader(component)
         }
+        else if(title === "Todo"){
+            const component = Qt.createComponent("../../qml/Content/TodoStatus.qml")
+            if(component.status !== Component.Ready){
+                console.error("TodoStatus component is not ready")
+                return
+            }
+            setLoader(component)
+            setLoaderContext(configName, title)
+        }
 
 
         //最后才是一般的参数页面

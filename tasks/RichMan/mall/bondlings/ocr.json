@@ -10,8 +10,8 @@
   },
   {
     "itemName": "bl_res_stone",
-    "roiFront": "357,284,29,34",
-    "roiBack": "357,284,29,34",
+    "roiFront": "918,285,28,27",
+    "roiBack": "918,285,28,27",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",
@@ -19,8 +19,8 @@
   },
   {
     "itemName": "bl_res_high",
-    "roiFront": "642,284,29,31",
-    "roiBack": "642,284,29,31",
+    "roiFront": "357,284,29,34",
+    "roiBack": "357,284,29,34",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",
@@ -28,8 +28,8 @@
   },
   {
     "itemName": "bl_res_medium",
-    "roiFront": "918,285,28,27",
-    "roiBack": "918,285,28,27",
+    "roiFront": "642,284,29,31",
+    "roiBack": "642,284,29,31",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",

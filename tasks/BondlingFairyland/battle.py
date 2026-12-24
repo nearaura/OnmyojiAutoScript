@@ -6,6 +6,9 @@ from datetime import timedelta, datetime
 import random
 
 from module.atom.image import RuleImage
+from module.atom.ocr import RuleOcr
+from module.base.timer import Timer
+from module.exception import GameStuckError
 from module.server.i18n import I18n
 from tasks.BondlingFairyland.config import BondlingMode
 from tasks.Component.Costume.config import BattleType
@@ -28,6 +31,8 @@ class BondlingBattle(GeneralBattle, BondlingFairylandAssets):
         self.current_count += 1
         logger.info(f'Current tasks: {I18n.trans_zh_cn(self.config.task.command)}')
         logger.info(f'Current count: {self.current_count} / {limit_count}')
+        if getattr(self, '_currency_based_count_limit', False):
+            logger.info(f'契灵计算局数进度 {self.current_count}/{self.limit_count}')
 
         task_run_time = datetime.now() - self.start_time
         # 格式化时间，只保留整数部分的秒
@@ -42,6 +47,19 @@ class BondlingBattle(GeneralBattle, BondlingFairylandAssets):
         return self.catch_battle_wait(battle_config.random_click_swipt_enable)
 
 
+    _solo_confirm_pending = False
+
+    def _confirm_solo_entry(self):
+        if not self._solo_confirm_pending:
+            return False
+        for button in (self.I_UI_CONFIRM, self.I_UI_CONFIRM_SAMLL):
+            if self.appear(button):
+                self.click(button)
+                self._solo_confirm_pending = False
+                logger.info('Confirmed solo bondling battle entry')
+                return True
+        return False
+
     def check_load(self) -> bool:
         """
         检查战斗时候的加载动画
@@ -49,12 +67,30 @@ class BondlingBattle(GeneralBattle, BondlingFairylandAssets):
         如果已经进入战斗了，就返回False
         :return:
         """
+        poll = Timer(3).start()
+        connecting = Timer(30)
+        prompt = RuleOcr(roi=(610, 339, 155, 44), area=(610, 339, 155, 44),
+                         mode="Single", method="Default", keyword="", name="bondling_connecting")
         while 1:
             self.screenshot()
             if self.appear(self.I_BUFF):
+                self._solo_confirm_pending = False
                 return True
             if self.appear(self.I_EXIT):
+                self._solo_confirm_pending = False
                 return False
+            # 挑战按钮消失后，确认弹窗仍可能延迟出现。
+            if self._confirm_solo_entry():
+                connecting.clear()
+                continue
+            if poll.reached_and_reset():
+                if '正在连接' not in (prompt.ocr(self.device.image) or ''):
+                    connecting.clear()
+                    continue
+                if not connecting.started():
+                    logger.warning('Bondling: waiting for server connection')
+                if connecting.start().reached():
+                    raise GameStuckError('Bondling: still connecting after 30s')
 
     def catch_battle_wait(self, random_click_swipt_enable: bool) -> bool:
         """

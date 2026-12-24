@@ -1,3 +1,4 @@
+import hashlib
 import re
 import time
 from datetime import datetime, timedelta
@@ -64,8 +65,6 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
         interval = monitor_config.detection_interval
         use_ocr = monitor_config.use_ocr
         keywords = list(keyword_map.keys())
-        logger.info(f"开始阴阳寮活动监控，持续{monitor_config.monitor_duration}分钟，"
-                    f"每{interval}秒检测一次，模式: {'ocr' if use_ocr else 'adb'}")
 
         check_timer = Timer(monitor_config.monitor_duration * 60)
         check_timer.start()
@@ -73,10 +72,19 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
         log_timer.start()
 
         if use_ocr:
-            init_keyword = self.get_notification_info_ocr(keywords)
-            logger.info(f"初始通知关键字: {init_keyword or '无'}")
+            previous_ocr_keyword = self.get_notification_info_ocr(keywords)
+            logger.info(f"监控启动时屏幕通知: {previous_ocr_keyword or '无'}")
         else:
-            init_time, _ = self.get_notification_info(keywords)
+            previous_records = self.get_notification_info(keywords)
+            if previous_records is None:
+                logger.warning("读取ADB通知基线失败，将在首次成功读取时建立基线")
+            logger.info(
+                f"ADB通知基线: 当前游戏通知 {len(previous_records or [])} 条，"
+                f"其中匹配监控关键词 {sum(bool(record['keyword']) for record in (previous_records or []))} 条"
+            )
+
+        logger.info(f"开始阴阳寮活动监控，持续{monitor_config.monitor_duration}分钟，"
+                    f"每{interval}秒检测一次，模式: {'ocr' if use_ocr else 'adb'}")
 
         stuck_interval = Timer(280)
         while True:
@@ -98,14 +106,30 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
 
             if use_ocr:
                 notification_text = self.get_notification_info_ocr(keywords)
-                if notification_text and notification_text != init_keyword:
-                    self.trigger_activity_task(notification_text, keyword_map[notification_text])
+                if notification_text != previous_ocr_keyword:
+                    previous_ocr_keyword = notification_text
+                    if notification_text:
+                        logger.info(f"OCR识别到新活动通知: {notification_text}")
+                        self.trigger_activity_task(notification_text, keyword_map[notification_text])
             else:
-                current_time, notification_text = self.get_notification_info(keywords)
-                if current_time > init_time and notification_text:
-                    task_name = keyword_map.get(notification_text)
-                    if task_name:
-                        self.trigger_activity_task(notification_text, task_name)
+                current_records = self.get_notification_info(keywords)
+                if current_records is not None:
+                    if previous_records is None:
+                        logger.info(f"ADB通知基线建立完成: {len(current_records)} 条游戏通知")
+                    else:
+                        previous_signatures = {record['signature'] for record in previous_records}
+                        new_records = [record for record in current_records
+                                       if record['signature'] not in previous_signatures]
+                        for record in new_records:
+                            summary = record['summary'] or '（通知内容为空）'
+                            if record['keyword']:
+                                logger.info(
+                                    f"检测到新增/更新的寮活动系统通知: {summary}，"
+                                    f"匹配关键词“{record['keyword']}”"
+                                )
+                                self.trigger_activity_task(record['keyword'], keyword_map[record['keyword']])
+                            logger.info(f"检测到新的游戏系统通知，但未匹配已启用活动关键词: {summary}")
+                    previous_records = current_records
 
             time.sleep(interval)
 
@@ -118,26 +142,75 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
                           target=datetime.now() + timedelta(minutes=monitor_config.recheck_interval))
         raise TaskEnd('GuildActivityMonitor')
 
-    def get_notification_info(self, keywords: list) -> tuple:
-        """通过adb读取系统通知，返回最新活动通知的时间戳和关键字"""
+    def get_notification_info(self, keywords: list) -> list[dict] | None:
+        """通过ADB读取当前游戏通知，并生成可用于识别新增或更新通知的签名。"""
         try:
             output = self.device.adb_shell(['dumpsys', 'notification', '--noredact'])
-            notification_blocks = re.findall(r'(when=(\d+)[\s\S]*?(?=when=|\Z))', output)
-            if not notification_blocks:
-                return 0, ""
-            latest_time = 0
-            latest_text = ""
-            for block, time_str in notification_blocks:
-                current_time = float(time_str)
-                for keyword in keywords:
-                    if keyword in block and current_time > latest_time:
-                        latest_time = current_time
-                        latest_text = keyword
-                        break
-            return latest_time, latest_text
+            records = self._split_notification_records(output)
+            game_package = getattr(self.device, 'package', None)
+            result = []
+            for block in records:
+                package_match = re.search(r'\bpkg=([^,\s)]+)', block)
+                package_name = package_match.group(1) if package_match else ''
+                if game_package and package_name and package_name != game_package:
+                    continue
+
+                matched_keyword = next((keyword for keyword in keywords if keyword in block), '')
+                summary = self._notification_summary(block)
+                key_match = re.search(r'\bkey=([^,\s]+)', block)
+                post_time_match = re.search(r'\bpostTime=(\d+)', block)
+                normalized_block = re.sub(r'0x[0-9a-fA-F]+', '<addr>', block)
+                normalized_block = re.sub(
+                    r'\b(when|postTime|rankingTime|updateTime)=\d+',
+                    r'\1=<time>', normalized_block
+                )
+                normalized_block = re.sub(r'\s+', ' ', normalized_block).strip()
+                if key_match:
+                    signature_source = '|'.join((
+                        key_match.group(1),
+                        post_time_match.group(1) if post_time_match else '',
+                        summary,
+                        normalized_block if not post_time_match else '',
+                    ))
+                else:
+                    signature_source = normalized_block
+                signature = hashlib.sha1(signature_source.encode('utf-8', errors='replace')).hexdigest()
+                result.append({
+                    'signature': signature,
+                    'keyword': matched_keyword,
+                    'summary': summary,
+                    'package': package_name,
+                })
+            return result
         except Exception as e:
             logger.warning(f"获取通知失败: {e}")
-            return 0, ""
+            return None
+
+    @staticmethod
+    def _split_notification_records(output: str) -> list[str]:
+        """优先按Android通知记录拆分，兼容没有NotificationRecord标题的输出。"""
+        starts = [match.start() for match in re.finditer(r'NotificationRecord\(', output)]
+        if starts:
+            return [output[start:end].strip() for start, end in zip(starts, starts[1:] + [len(output)])]
+
+        starts = [match.start() for match in re.finditer(r'\bwhen=\d+', output)]
+        if starts:
+            return [output[start:end].strip() for start, end in zip(starts, starts[1:] + [len(output)])]
+        return []
+
+    @staticmethod
+    def _notification_summary(block: str) -> str:
+        """仅提取游戏通知的标题和正文用于诊断日志。"""
+        fields = []
+        for field_name in ('title', 'text', 'bigText', 'subText'):
+            match = re.search(rf'android\.{field_name}=([^,\]\n}}]*)', block)
+            if match:
+                value = match.group(1).strip().strip("'").strip('"')
+                if value and value not in fields:
+                    fields.append(value)
+        if fields:
+            return '；'.join(fields)[:240]
+        return ''
 
     def get_notification_info_ocr(self, keywords: list) -> str:
         """通过OCR识别屏幕通知区域，返回活动关键字"""

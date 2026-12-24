@@ -17,7 +17,7 @@ from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
 from tasks.AreaBoss.assets import AreaBossAssets
 from tasks.AreaBoss.config_boss import AreaBossFloor
 from module.logger import logger
-from module.exception import TaskEnd
+from module.exception import GameStuckError, TaskEnd
 from module.atom.image import RuleImage
 from typing import List
 
@@ -463,9 +463,45 @@ class ScriptTask(Battle, GeneralBattle, GameUi, SwitchSoul, AreaBossAssets):
         pass
 
     def open_filter(self):
-        """打开筛选界面"""
-        logger.info("openFilter")
-        self.ui_click(self.I_FILTER, self.I_AB_FILTER_OPENED, interval=3)
+        """打开筛选界面；若还停在鬼王详情页，先关闭详情页再继续。"""
+        logger.info("Open area boss filter")
+        deadline = time.monotonic() + 20
+        close_clicks = 0
+        filter_clicks = 0
+        detail_seen_at = None
+        while time.monotonic() < deadline:
+            self.screenshot()
+            if self.appear(self.I_AB_FILTER_OPENED):
+                return True
+
+            # 战斗结算偶尔会留下鬼王详情页。此时筛选按钮被详情页遮挡，
+            # 直接等待 I_FILTER 会一直没有动作，最终触发全局卡死重启。
+            if self.appear(self.I_AB_CLOSE_RED):
+                if detail_seen_at is None:
+                    detail_seen_at = time.monotonic()
+                    logger.info("Area boss detail close detected; waiting for screen to settle")
+                    continue
+                if time.monotonic() - detail_seen_at < 1.5:
+                    continue
+                if close_clicks >= 3:
+                    break
+                if self.appear_then_click(self.I_AB_CLOSE_RED, interval=1):
+                    close_clicks += 1
+                    logger.info(f"Close area boss detail before filter ({close_clicks}/3)")
+                    detail_seen_at = time.monotonic()
+                continue
+            detail_seen_at = None
+
+            if self.appear(self.I_FILTER):
+                if filter_clicks >= 3:
+                    break
+                if self.appear_then_click(self.I_FILTER, interval=1):
+                    filter_clicks += 1
+                continue
+
+        raise GameStuckError(
+            "Area boss filter did not open; detail close or filter button was not recognized"
+        )
 
     def switch_to_collect(self):
         while 1:

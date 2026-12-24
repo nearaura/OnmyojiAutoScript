@@ -39,6 +39,8 @@ class RuleAnimate(RuleImage):
             file=''
         )
         if isinstance(rule, RuleImage):
+            # Keep the source template for inherited corp()/image operations.
+            self.file = rule.file
             # RuleImage 的 roi_back 已在构造时扩大，包装成 RuleAnimate 时不要重复扩大。
             self.roi_back = tuple(roi_back)
 

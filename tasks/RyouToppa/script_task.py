@@ -156,10 +156,17 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
         # --------------------------------------------------------------------------------------------------------------
         area_index = 0
         success = True
+        areas_checked = False
         while 1:
             self.screenshot()
             if not self.appear(self.I_TOPPA_RECORD, threshold=0.6):
                 continue
+            if not areas_checked:
+                if self.all_areas_resolved():
+                    logger.info('All areas are finished or marked as failed')
+                    self.plan_tomorrow_ryoutoppa()
+                    raise TaskEnd
+                areas_checked = True
             # 设置长任务标志,用来寻找寮突可进攻的目标
             self.device.stuck_record_add('PREPARE_BEFORE_BATTLE')
             if not self.has_ticket():
@@ -178,8 +185,12 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
             if not res:
                 area_index += 1
                 if area_index >= len(area_map):
-                    logger.warning('All areas are not available, it will flush the area cache')
+                    if self.all_areas_resolved():
+                        logger.info('All areas are finished or marked as failed')
+                        self.plan_tomorrow_ryoutoppa()
+                        raise TaskEnd
                     area_index = 0
+                    logger.warning('All areas are not available, it will flush the area cache')
                     self.flush_area_cache()
                 continue
 
@@ -193,14 +204,16 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
         raise TaskEnd
 
     def plan_tomorrow_ryoutoppa(self):
-        # 安排下次寮突破，便于复用
+        # Use the configured next RyouToppa time directly, independent of server_update.
         now = datetime.now()
-        # 如果时间在00:00-5:00之间则设定时间为当天的自定义时间
-        if now.time() < dt_time(5, 0):  # 不确定 time 的使用范围，重命名 datetime 中的 time
-            self.custom_next_run(task='RyouToppa', custom_time=self.config.ryou_toppa.raid_config.next_ryoutoppa_time, time_delta=0)
-        # 如果时间在05:00-23:59之间则设定时间为明天的自定义时间
-        else:
-            self.custom_next_run(task='RyouToppa', custom_time=self.config.ryou_toppa.raid_config.next_ryoutoppa_time, time_delta=1)
+        time_delta = 0 if now.time() < dt_time(5, 0) else 1
+        custom_time = self.config.ryou_toppa.raid_config.next_ryoutoppa_time
+        target_time = (now + timedelta(days=time_delta)).replace(
+            hour=custom_time.hour,
+            minute=custom_time.minute,
+            second=custom_time.second,
+        )
+        self.set_next_run(task='RyouToppa', target=target_time, server=False, todo_completed=True)
 
     def start_ryou_toppa(self):
         """
@@ -247,6 +260,19 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
             return False
         return True
 
+    def all_areas_resolved(self) -> bool:
+        """Return True when every area is either finished or marked as failed."""
+        self.screenshot()
+        for index, area in enumerate(area_map):
+            fail_signs = area.get('fail_sign')
+            finished_signs = area.get('finished_sign')
+            is_failed = any(self.appear(sign, threshold=0.8) for sign in fail_signs)
+            is_finished = any(self.appear(sign, threshold=0.8) for sign in finished_signs)
+            if not is_failed and not is_finished:
+                logger.info('Area [%s] is still available' % str(index + 1))
+                return False
+        return True
+
     def check_area(self, index: int) -> bool:
         """
         检查该区域是否攻略失败
@@ -255,13 +281,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
         f1, f2 = area_map[index].get("fail_sign")
         f3, f4 = area_map[index].get("finished_sign")
         self.screenshot()
-        # 如果该区域已经被攻破则退出
-        # Ps: 这时候能打过的都打过了，没有能攻打的结界了, 代表任务已经完成，set_next_run time=1d
+        # 已攻破或攻略失败的区域都跳过，是否结束由全区域状态统一判断。
         if self.appear(f3, threshold=0.8) or self.appear(f4, threshold=0.8):
-            logger.info('RyouToppa has tried to attack')
-            self.plan_tomorrow_ryoutoppa()
-            raise TaskEnd
-        # 如果该区域攻略失败返回 False
+            logger.info('Area [%s] is already finished, skip.' % str(index + 1))
+            return False
         if self.appear(f1, threshold=0.8) or self.appear(f2, threshold=0.8):
             logger.info('Area [%s] is futile attack, skip.' % str(index + 1))
             return False

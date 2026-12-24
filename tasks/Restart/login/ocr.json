@@ -43,5 +43,14 @@
     "method": "Default",
     "keyword": "",
     "description": "登录指定角色，默认第一个"
+  },
+  {
+    "itemName": "login_cg_skip",
+    "roiFront": "1000,8,275,110",
+    "roiBack": "1134,39,65,36",
+    "mode": "Full",
+    "method": "Default",
+    "keyword": "跳过",
+    "description": "登录动画右上角跳过"
   }
 ]

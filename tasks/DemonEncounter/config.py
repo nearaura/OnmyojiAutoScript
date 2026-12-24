@@ -42,7 +42,7 @@ class BestDemonBossSelect(BaseModel):
 class DemonConfig(BaseModel):
     enable: bool = Field(
         default=False,
-        description="通过预设名称来匹配普通封魔御魂分组\n例如=> 逢魔之时,歌(中间的是英文逗号)",
+        description="可填组名,队伍名（如逢魔之时,歌），也可填组号,队伍号（如2,3）",
     )
     # 周一
     demon_kiryou_utahime: str = Field(default="group,team", description="鬼灵歌姬御魂")
@@ -64,7 +64,7 @@ class DemonConfig(BaseModel):
 class BestDemonConfig(BaseModel):
     enable: bool = Field(
         default=False,
-        description="通过预设名称来匹配极封魔御魂分组\n例如=> 逢魔之时,歌(中间的是英文逗号)",
+        description="可填组名,队伍名（如逢魔之时,歌），也可填组号,队伍号（如2,3）",
     )
     best_demon_kiryou_utahime: str = Field(default="group,team", description="极鬼灵歌姬御魂")
     best_demon_shinkirou: str = Field(default="group,team", description="极蜃气楼御魂")

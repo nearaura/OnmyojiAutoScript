@@ -85,22 +85,25 @@ class Buy(BaseTask, BuyAssets):
         return True
 
     def buy_more(self, start_click: Union[RuleImage, RuleOcr, RuleClick],
-                 number: int = None) -> bool:
+                 number: int = None, *, exact_quantity: bool = False, select_max: bool = False) -> bool:
         """
         购买多个物品
         :param start_click:
         :param number: 不指定就是拉满
+        :param exact_quantity: 确认前校验目标数量，避免尾批超买
+        :param select_max: 校验数量时用拉满按钮代替逐个增加
         :return:
         """
+        open_timer = Timer(10).start()
         try_click_count = 0
         while 1:
             self.screenshot()
 
             if self.appear(self.I_BUY_PLUS):
                 break
-            if try_click_count >= 5:
+            if try_click_count >= 5 or open_timer.reached():
                 logger.warning(f'Buy_more failed, try_click_count: {try_click_count}')
-                logger.warning('Close the purchase')
+                logger.warning('Purchase window did not open, skip item')
                 return False
 
             if isinstance(start_click, RuleImage):
@@ -116,12 +119,18 @@ class Buy(BaseTask, BuyAssets):
                     try_click_count += 1
                     continue
         # 设置购买的数量
-        if number is None:
+        if exact_quantity:
+            if not number or not self._select_exact_quantity(number, select_max):
+                logger.warning('Cannot verify purchase quantity, cancel')
+                self._buy_cancel(self.I_BUY_PLUS)
+                return False
+        elif number is None:
             self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
             time.sleep(0.5)
             self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
         else:
             # 四次截图数字都一样，就可以退出了
+            quantity_timer = Timer(30).start()
             number_record = []
             add_click_count = 0
             clear_add_click_record = number > 10
@@ -130,6 +139,10 @@ class Buy(BaseTask, BuyAssets):
             while 1:
                 self.screenshot()
 
+                if quantity_timer.reached():
+                    logger.warning('Purchase quantity timeout, cancel')
+                    self._buy_cancel(self.I_BUY_PLUS)
+                    return False
                 if self.appear_then_click(self.I_BUY_ADD, interval=0.8):
                     if not clear_add_click_record:
                         continue
@@ -152,32 +165,57 @@ class Buy(BaseTask, BuyAssets):
                         break
                     number_record.pop(0)
 
-        # 购买确认
-        while 1:
+        # 只提交一次。奖励迟到时不重复点击确认，也不把超时当作成功。
+        timeout = Timer(15).start()
+        submitted = False
+        reward_seen = False
+        while not timeout.reached():
             self.screenshot()
-
-            if self.ui_reward_appear_click():
+            if self.appear(self.I_UI_REWARD, threshold=0.6):
+                reward_seen = True
+                self.ui_reward_appear_click()
                 time.sleep(0.5)
-                while 1:
-                    self.screenshot()
-                    # 等待动画结束
-                    if not self.appear(self.I_UI_REWARD, threshold=0.6):
-                        logger.info('Get reward success')
-                        break
-                    # 一直点击
-                    if self.ui_reward_appear_click():
-                        continue
-                break
-
-            # 如果这个购买已达上限
-            if self.appear(self.I_UI_CONFIRM_SAMLL):
-                self.ui_click_until_disappear(self.I_UI_CONFIRM_SAMLL, interval=1)
-                logger.warning('Buy number limit')
-                break
-
-            if self.click(self.C_BUY_MORE, interval=2):
                 continue
-        return True
+            if reward_seen:
+                logger.info('Get reward success')
+                return submitted
+            if self.appear_then_click(self.I_UI_CONFIRM_SAMLL, interval=1):
+                logger.warning('Buy number limit')
+                self._buy_cancel(self.I_BUY_PLUS)
+                return False
+            if not submitted and self.appear(self.I_BUY_PLUS):
+                self.click(self.C_BUY_MORE)
+                submitted = True
+        logger.warning('Buy confirmation timeout, stop without resubmitting')
+        self._buy_cancel(self.I_BUY_PLUS)
+        return False
+
+    def _select_exact_quantity(self, number: int, select_max: bool) -> bool:
+        """整批拉满，尾批先读数量再加一。只有读到目标值才提交。"""
+        timeout = Timer(30).start()
+        previous = None
+        if select_max:
+            self.click(self.I_BUY_PLUS)
+            time.sleep(0.5)
+        while not timeout.reached():
+            self.screenshot()
+            if not self.appear(self.I_BUY_PLUS):
+                return False
+            current = self.O_BUY_NUMBER.ocr(self.device.image)
+            if isinstance(current, int) and current > 0:
+                if current == number:
+                    return True
+                if current > number:
+                    return False
+                if select_max and previous is None:
+                    self.click(self.I_BUY_PLUS)
+                    previous = current
+                elif not select_max and current != previous and self.appear_then_click(self.I_BUY_ADD):
+                    previous = current
+                    if current % 7 == 0:
+                        self.device.click_record_remove(self.I_BUY_ADD)
+            time.sleep(0.5)
+        return False
 
     def buy_one_or_more(self, start_click: Union[RuleImage, RuleOcr, RuleClick],
                         check_image: RuleImage, number: int = None,

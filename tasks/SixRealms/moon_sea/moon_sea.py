@@ -40,7 +40,10 @@ class MoonSea(MoonSeaMap, MoonSeaL101, MoonSeaL102, MoonSeaL103, MoonSeaL104, Mo
             minutes=limit_time.minute,
             seconds=limit_time.second
         )
-        cnt = 0
+        # Keep completed rounds across scheduler retries. A recoverable error may
+        # restart this task while the game continues the interrupted run.
+        cnt = max(0, int(getattr(self, '_completed_runs', 0)))
+        logger.info(f'Six Realms completed runs: {cnt}/{max_cont}')
         while 1:
             if cnt >= max_cont:
                 logger.info('Run out of count, exit')
@@ -50,6 +53,8 @@ class MoonSea(MoonSeaMap, MoonSeaL101, MoonSeaL102, MoonSeaL103, MoonSeaL104, Mo
                 break
             self.one()
             cnt += 1
+            self._completed_runs = cnt
+            logger.info(f'Six Realms completed run recorded: {cnt}/{max_cont}')
         logger.info('Exit Moon Sea')
 
 

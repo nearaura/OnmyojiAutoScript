@@ -1,6 +1,12 @@
 
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
+from threading import get_ident
+from time import monotonic
+
+import cv2
+import numpy as np
 
 # Patch pkg_resources before importing adbutils and uiautomator2
 from module.device.pkg_resources import get_distribution
@@ -66,6 +72,9 @@ from module.logger import logger
 
 class Device(DesktopDevice, Platform, Screenshot, Control, AppControl):
     _screen_size_checked = False
+    _screen_watch_thread = None
+    STATIC_SCREEN_SECONDS = 120
+    SCREEN_SAMPLE_SECONDS = 5
     detect_record = set()
     click_record = deque(maxlen=15)
     stuck_timer = Timer(60, count=60).start()
@@ -172,7 +181,59 @@ class Device(DesktopDevice, Platform, Screenshot, Control, AppControl):
         if self.handle_night_commission():
             super().screenshot()
 
+        if self._screen_watch_thread == get_ident():
+            self._check_static_screen()
         return self.image
+
+    @contextmanager
+    def watch_static_screen(self):
+        # 只检查本次任务线程的截图，不把调度等待或 GUI 预览算进来。
+        self.reset_static_screen()
+        self._screen_watch_thread = get_ident()
+        try:
+            yield
+        finally:
+            self._screen_watch_thread = None
+            self.reset_static_screen()
+
+    def reset_static_screen(self):
+        self._screen_reference = None
+        self._screen_sample_at = None
+        self._screen_static_since = None
+
+    def _check_static_screen(self):
+        if self.detect_record.intersection({'PAUSE', 'PREPARE_BEFORE_BATTLE'}):
+            self.reset_static_screen()
+            return
+        now = monotonic()
+        interval = self.SCREEN_SAMPLE_SECONDS
+        last = self._screen_sample_at
+        if last is not None and now - last < interval:
+            return
+
+        # 用固定参考帧识别缓慢变化。间隔过长时不能证明画面连续静止。
+        sample = cv2.resize(self.image, (160, 90), interpolation=cv2.INTER_AREA)
+        self._screen_sample_at = now
+        if (last is None or now - last > 3 * interval
+                or sample.shape != self._screen_reference.shape):
+            self._screen_reference = sample
+            self._screen_static_since = now
+            return
+
+        diff = cv2.absdiff(sample, self._screen_reference)
+        if diff.ndim == 3:
+            diff = diff.max(axis=2)
+        # 容忍压缩噪声和小范围闪烁，点击本身不会重置画面计时。
+        if np.mean(diff > 12) >= 0.005:
+            self._screen_reference = sample
+            self._screen_static_since = now
+            return
+        elapsed = now - self._screen_static_since
+        if elapsed >= self.STATIC_SCREEN_SECONDS:
+            logger.warning(f'Static screen for {elapsed:.1f}s, waiting for {self.detect_record}')
+            self.reset_static_screen()
+            self.stuck_record_clear()
+            raise GameStuckError(f'Static screen for {elapsed:.1f}s')
 
     def release_during_wait(self):
         # Scrcpy server is still sending video stream,

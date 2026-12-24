@@ -92,6 +92,7 @@ class ScriptTask(GameUi, GuildBanquetAssets):
                     logger.info("Banquet ongoing, waiting...")
                     last_log_time = current_time
             else:
+                self.todo_completed = True
                 logger.info("Guild banquet end")
                 break  # 退出循环
 

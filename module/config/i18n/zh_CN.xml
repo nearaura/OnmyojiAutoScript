@@ -178,6 +178,8 @@
 	<message><source>Exploration</source><translation>探索</translation></message>
 	<message><source>List Rule</source><translation>列表规则</translation></message>
 	<message><source>Activity Task</source><translation>限时活动</translation></message>
+	<message><source>Todo Task</source><translation>待办任务</translation></message>
+	<message><source>Todo</source><translation>待办任务</translation></message>
 	<message><source>ActivityShikigami</source><translation>当期式神爬塔</translation></message>
 	<message><source>Liver Emperor Exclusive</source><translation>肝帝专属</translation></message>
 	<message><source>BondlingFairyland</source><translation>契灵之境</translation></message>
@@ -492,6 +494,7 @@ mode_3策略是刷到五个契灵后开始结契，选择高级、中级盘来�
 	<message><source>Enable Mail</source><translation>邮件</translation></message>
 	<message><source>Enable Soul</source><translation>御魂或者觉醒加成</translation></message>
 	<message><source>Enable Ap</source><translation>体力</translation></message>
+	<message><source>orochi_ten_switch_soul_enable</source><translation>挑战魂十前切换御魂</translation></message>
 </context>	
 <context>
     <name>Args</name>
@@ -536,8 +539,8 @@ mode_3策略是刷到五个契灵后开始结契，选择高级、中级盘来�
 	<message><source>TrueOrochiConfig</source><translation>任务</translation></message>
 	<message><source>Find True Orochi</source><translation>挑战御魂十层触发真蛇</translation></message>
 	<message><source>Green Mark Type</source><translation>绿标哪一个</translation></message>
-	<message><source>find_true_orochi_help</source><translation>启用这一项，没有出现八岐大蛇时会单独挑战十层十次，如果还不出现判断失败，将会设置失败时的间隔到下一次来进行开启任务
-如果不启用这一项，没有发现真蛇时直接判定运行失败</translation></message>
+	<message><source>find_true_orochi_help</source><translation>玩法页未识别到真蛇模块时，视为本周次数已用完，将原有“下一次运行时间”直接推后一周。
+有次数但未发现真蛇时，开启后最多刷十次魂十。未开启或仍未发现，按失败间隔重试。</translation></message>
 	<message><source>green_mark_type_help</source><translation> </translation></message>
 	<message><source>Current Success</source><translation>本周已经挑战成功的次数</translation></message>
 	<message><source>current_success_help</source><translation>请不要手动修改这一项，是为了给机器计数的，机器会自动修改</translation></message>
@@ -646,6 +649,8 @@ Refresh：直接刷新，如果刷新操作进入CD，将标记为失败并退�
 	<message><source>White Daruma Five</source><translation>五星奉为达摩</translation></message>
 	<message><source>White Daruma Four</source><translation>四星奉为达摩</translation></message>
 	<message><source>Bondlings</source><translation>契忆商店</translation></message>
+	<message><source>Auto Clear Contract Store After Bondling</source><translation>契灵任务结束后自动清空契忆商店</translation></message>
+	<message><source>auto_clear_bondling_store_help</source><translation>开启后，契灵任务结束时先尝试购买随机御魂（最多100个），再尝试购买鸣契石（最多10个），实际数量受库存和契忆余额限制</translation></message>
 	<message><source>random_soul_help</source><translation>可选[0~100]</translation></message>
 	<message><source>Bondling Stone</source><translation>鸣契石</translation></message>
 	<message><source>bondling_stone_help</source><translation>可选[0~10]</translation></message>

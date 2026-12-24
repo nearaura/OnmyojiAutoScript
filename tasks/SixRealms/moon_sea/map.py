@@ -124,7 +124,34 @@ class MoonSeaMap(MoonSeaSkills):
                 isl_roi = x1, y1, w, h
         return isl_type, isl_num, isl_roi
 
+    ENTER_ISLAND_ATTEMPTS = 3
+
     def enter_island(self, isl_type, isl_roi):
+        for attempt in range(1, self.ENTER_ISLAND_ATTEMPTS + 1):
+            logger.info(f'Enter island {isl_type.name}, attempt {attempt}/{self.ENTER_ISLAND_ATTEMPTS}')
+            try:
+                self._enter_island_once(isl_type, isl_roi)
+                return
+            except GameStuckError as error:
+                if not str(error).startswith('Enter ') or not str(error).endswith(' island timeout'):
+                    raise
+                logger.warning(f'Island entry attempt {attempt}/{self.ENTER_ISLAND_ATTEMPTS} failed: {error}')
+                if attempt >= self.ENTER_ISLAND_ATTEMPTS:
+                    raise GameStuckError(
+                        f'Enter {isl_type.name} failed after {self.ENTER_ISLAND_ATTEMPTS} attempts'
+                    ) from error
+                # Refresh the map and re-identify the target marker before retrying.
+                self.screenshot()
+                if not self.in_main():
+                    logger.warning('Island entry retry skipped because map is not visible')
+                    raise
+                detected_type, _, detected_roi = self.decide()
+                if detected_type != isl_type:
+                    logger.warning(f'Island changed during retry: {isl_type.name} -> {detected_type.name}')
+                    raise
+                isl_roi = detected_roi
+
+    def _enter_island_once(self, isl_type, isl_roi):
         if isl_type == MoonSeaType.island100:
             logger.warning('The island type was not recognized')
             logger.warning('Pick one at random, starting from the right')

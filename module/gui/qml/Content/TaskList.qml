@@ -103,6 +103,7 @@ Item{
                     verticalCenter: parent.verticalCenter
                 }
                 selected: model.enable
+                visible: model.task !== "Todo"
 //                onSelectedChanged: {
 //                    if(process_manager.gui_set_task_bool(MainEvent.scriptName, task_root.name, 'scheduler', 'enable', selected)){
 //                        showSuccess("Enable")

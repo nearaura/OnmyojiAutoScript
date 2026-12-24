@@ -1,11 +1,12 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
+import re
 import time
 from cached_property import cached_property
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from module.exception import TaskEnd
+from module.exception import GamePageUnknownError, TaskEnd
 from module.logger import logger
 from module.base.timer import Timer
 from module.atom.ocr import RuleOcr
@@ -50,95 +51,88 @@ class ScriptTask(GameUi, GeneralBattle, SwitchSoul, SecretAssets):
         if secret.switch_soul.enable_switch_by_name:
             self.goto_page(page_shikigami_records)
             self.run_switch_soul_by_name(secret.switch_soul.group_name, secret.switch_soul.team_name)
-        self.goto_page(page_secret_zones)
+        completed = False
+        try:
+            self.goto_page(page_secret_zones)
+            completed = self._challenge_layers(con)
+            self.ui_click(self.I_UI_BACK_BLUE, self.I_UI_BACK_YELLOW, timeout=8)
+            self.goto_page(page_main, skip_first_screenshot=False)
+            if con.secret_gold_50 or con.secret_gold_100:
+                self.open_buff()
+                if con.secret_gold_50:
+                    self.gold_50(False)
+                if con.secret_gold_100:
+                    self.gold_100(False)
+                self.close_buff()
+        except GamePageUnknownError:
+            logger.warning('Secret: page navigation failed')
+            raise
+        finally:
+            if completed:
+                self._schedule_monday(datetime.now())
+            else:
+                self.set_next_run(task='Secret', success=False, finish=True)
+        raise TaskEnd('Secret')
 
-        # 进入
-        success = True
-        self.ui_click(self.I_SE_ENTER, self.I_SE_FIRE)
-        time.sleep(1)  # 有一个很傻逼的动画
-        self.screenshot()
-        if not self.appear(self.I_SE_PLACEMENT):
-            logger.warning('Unsuccessful entry. You must have entered the secret zone before.')
-            success = False
+    def _challenge_layers(self, con: SecretConfig) -> bool:
+        max_layer = 8 if not con.layer_9 else (10 if con.layer_10 else 9)
+        logger.info(f'Secret: target layer {max_layer}')
+        if not self.ui_click(self.I_SE_ENTER, self.I_SE_FIRE, timeout=15):
+            logger.warning('Secret: entry timed out')
+            return False
+        if not self.wait_until_appear(self.I_SE_PLACEMENT, wait_time=5):
+            logger.warning('Secret: ranking icon not found after entry')
+            return False
 
-        # 开始
-        logger.info('Start secret zone')
         first_battle = True
-        while 1:
+        scan_timer = Timer(30).start()
+        while not scan_timer.reached():
             self.screenshot()
-            if not success:
-                logger.warning('Secret zone failed to enter, skip')
-                break
-            if not self.appear(self.I_SE_FIRE):
-                continue
             if self.appear(self.I_SE_FINISHED_1):
                 logger.info('Secret zone finished')
-                break
+                return True
+            if not self.appear(self.I_SE_FIRE):
+                continue
             layer = self.find_battle()
-            logger.info(f'Current layer: {layer}')
             if not layer:
                 if self.appear(WeeklyTriflesAssets.I_WT_SE_SHARE):
-                    logger.warning('You have completed the weekly trifles, skip')
-                    self.ui_click(self.I_UI_BACK_BLUE, stop=self.I_UI_BACK_YELLOW)
-                    break
+                    logger.info('Secret: completion share button found')
+                    return True
                 text = self.O_SE_TOTAL_TIME.ocr_single(self.device.image)
-                if '尚未' not in text:
-                    logger.warning('You have completed the weekly trifles, skip')
-                    self.ui_click(self.I_UI_BACK_BLUE, stop=self.I_UI_BACK_YELLOW)
-                    break
+                if text and '尚未' not in text and re.search(r'\d+\s*(?:[：:]\s*\d+|分|秒)', text):
+                    logger.info(f'Secret: recorded completion time {text}')
+                    return True
                 continue
-            if layer >= 6:
-                first_battle = False
+            logger.info(f'Current layer: {layer}')
+            if layer > max_layer:
+                logger.info('Secret: configured layers already cleared')
+                return True
+
+            buff = []
             if first_battle and layer <= 5:
-                first_battle = False
-                buff = []
                 if con.secret_gold_50:
                     buff.append(BuffClass.GOLD_50)
                 if con.secret_gold_100:
                     buff.append(BuffClass.GOLD_100)
-                if buff is []:
-                    buff = None
-                self.click_battle()
-                success = self.run_general_battle(self.battle_config, buff=buff)
-                continue
-            if not first_battle and layer == 6:
-                # 第六次关闭加成，但是发现没有这个接口。。。！！！居然没有注意到
-                buff = []
+            elif layer == 6:
                 if con.secret_gold_50:
                     buff.append(BuffClass.GOLD_50_CLOSE)
                 if con.secret_gold_100:
                     buff.append(BuffClass.GOLD_100_CLOSE)
-                if buff is []:
-                    buff = None
-                self.click_battle()
-                success = self.run_general_battle(self.battle_config, buff=buff)
-                continue
-            elif not first_battle and layer == 9 and con.layer_9:
-                self.click_battle()
-                success = self.run_general_battle(self.battle_config)
-                continue
-            elif not first_battle and layer == 10 and con.layer_10:
-                self.click_battle()
-                success = self.run_general_battle(self.battle_config)
-                break
-            elif not first_battle:
-                # 其他层
-                self.click_battle()
-                success = self.run_general_battle(self.battle_config)
-                continue
+            first_battle = False
+            if not self.click_battle():
+                logger.warning(f'Secret: challenge did not start on layer {layer}')
+                return False
+            if not self.run_general_battle(self.battle_config, buff=buff or None):
+                logger.warning(f'Secret: battle failed on layer {layer}')
+                return False
+            if layer == max_layer:
+                logger.info(f'Secret: cleared target layer {layer}')
+                return True
+            scan_timer.reset()
 
-        self.ui_click(self.I_UI_BACK_BLUE, self.I_UI_BACK_YELLOW)
-        self.ui_click(self.I_UI_BACK_YELLOW, self.I_CHECK_MAIN)
-        self.goto_page(page_main)
-        if con.secret_gold_50 or con.secret_gold_100:
-            self.open_buff()
-            if con.secret_gold_50:
-                self.gold_50(False)
-            if con.secret_gold_100:
-                self.gold_100(False)
-            self.close_buff()
-        self.set_next_run(task='Secret', success=True, finish=True)
-        raise TaskEnd('Secret')
+        logger.warning('Secret: could not confirm next layer or completion within 30s')
+        return False
 
     def find_battle(self, screenshot: bool = False) -> int or None:
         """
@@ -245,13 +239,16 @@ class ScriptTask(GameUi, GeneralBattle, SwitchSoul, SecretAssets):
                 self.swipe(self.S_SE_DOWN_SEIPE, interval=3)
                 time.sleep(2)
 
-    def click_battle(self):
-        while 1:
+    def click_battle(self) -> bool:
+        timer = Timer(15).start()
+        clicked = False
+        while not timer.reached():
             self.screenshot()
-            if not self.appear(self.I_SE_FIRE):
-                break
+            if clicked and not self.appear(self.I_SE_FIRE):
+                return True
             if self.appear_then_click(self.I_SE_FIRE, interval=1):
-                continue
+                clicked = True
+        return False
 
     def battle_wait(self, random_click_swipt_enable: bool) -> bool:
         # 重写
@@ -277,16 +274,17 @@ class ScriptTask(GameUi, GeneralBattle, SwitchSoul, SecretAssets):
                 self.ui_click_until_disappear(self.I_FALSE)
                 return False
 
+    def _schedule_monday(self, now: datetime, *, today: bool = False) -> None:
+        # 沿用周一 08:00 前不可挑战的限制，避免配置过早导致重复调度。
+        monday = now.date() if today else now.date() + timedelta(days=7 - now.weekday())
+        planned = datetime.combine(monday, self.config.secret.secret_config.secret_monday_time)
+        target = max(planned, planned.replace(hour=8, minute=0, second=0, microsecond=0))
+        self.set_next_run(task='Secret', target=target, server=False, todo_completed=not today)
+
     def check_time(self) -> None:
-        """
-        周一早上不能打
-        @return:
-        """
-        time_now = datetime.now()
-        if time_now.weekday() == 0 and time_now.hour < 8:
-            self.set_next_run(task='Secret',
-                              finish=True,
-                              target=time_now.replace(hour=9, minute=0, second=0, microsecond=0))
+        now = datetime.now()
+        if now.weekday() == 0 and now.hour < 8:
+            self._schedule_monday(now, today=True)
             raise TaskEnd('Secret')
 
 

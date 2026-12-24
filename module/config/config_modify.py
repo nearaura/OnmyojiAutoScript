@@ -89,4 +89,5 @@ class ConfigModify(Config):
                     "next_run": str(scheduler["next_run"])}
             key = self.config.model.type(key)
             result[key] = item
+        result['Todo'] = {'enable': False, 'next_run': '日常/周常完成情况'}
         return json.dumps(result)

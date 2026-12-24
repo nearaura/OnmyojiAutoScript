@@ -89,6 +89,7 @@ class ScriptTask(GameUi, GeneralBattle, SwitchSoul, DemonRetreatAssets, AbyssSha
 
         # 设置下次运行时间
         if success:
+            self.todo_completed = True
             logger.info(f"The next time the demon retreat is next Saturday")
             self.custom_next_run(task='DemonRetreat', custom_time=cfg.demon_retreat_time.custom_run_time, time_delta=7)
         else:

@@ -54,6 +54,33 @@
     "description": "description"
   },
   {
+    "itemName": "sou_switch_7",
+    "imageName": "ss_sou_switch_1.png",
+    "roiFront": "978,497,25,26",
+    "roiBack": "966,487,51,48",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "底部页队伍7固定按钮"
+  },
+  {
+    "itemName": "sou_switch_6",
+    "imageName": "ss_sou_switch_3.png",
+    "roiFront": "977,346,25,26",
+    "roiBack": "965,336,51,48",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "底部页队伍6固定按钮"
+  },
+  {
+    "itemName": "sou_switch_5",
+    "imageName": "ss_sou_switch_2.png",
+    "roiFront": "977,195,25,26",
+    "roiBack": "965,185,51,48",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "底部页队伍5固定按钮"
+  },
+  {
     "itemName": "sou_check_in",
     "imageName": "ss_sou_check_in.png",
     "roiFront": "269,69,50,49",

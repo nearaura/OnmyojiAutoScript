@@ -82,6 +82,11 @@ class Shrine(BaseModel):
 class Bondlings(BaseModel):
     # 契灵商店 契忆
     enable: bool = Field(title='Enable', default=False)
+    auto_clear_after_bondling: bool = Field(
+        title='Auto Clear Contract Store After Bondling',
+        default=True,
+        description='auto_clear_bondling_store_help',
+    )
     random_soul: int = Field(title='Random Soul', default=0, description='random_soul_help')
     bondling_stone: int = Field(title='Bondling Stone', default=0, description='bondling_stone_help')
     high_bondling_discs: int = Field(title='High Bondling Discs', default=0, description='high_bondling_discs_help')

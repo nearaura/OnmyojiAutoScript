@@ -160,5 +160,14 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "后台更新"
+  },
+  {
+    "itemName": "login_cg_skip",
+    "roiFront": "1134,39,65,36",
+    "roiBack": "1000,8,275,110",
+    "imageName": "login_login_cg_skip.png",
+    "method": "Template matching",
+    "threshold": 0.84,
+    "description": "登录动画右上角跳过"
   }
 ]

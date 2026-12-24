@@ -20,7 +20,7 @@
   {
     "itemName": "me_ap",
     "imageName": "medal_me_ap.png",
-    "roiFront": "842,395,145,123",
+    "roiFront": "872,395,90,105",
     "roiBack": "156,111,862,454",
     "method": "Template matching",
     "threshold": 0.8,

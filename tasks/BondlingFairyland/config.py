@@ -79,7 +79,7 @@ class BondlingConfig(ConfigBase):
 
 class BondlingSwitchSoul(ConfigBase):
     enable: bool = Field(default=False,
-                         description='若是数字,则以编号方式切换御魂(组号,队伍号),组号1-7,队伍号1-4\n若非数字,则自动以ocr方式切换御魂(组名,队伍名)')
+                         description='若是数字,则以编号方式切换御魂(组号,队伍号),组号1-7,队伍号1-7，例如 1,7\n若非数字,则自动以ocr方式切换御魂(组名,队伍名)')
     search_switch: str = Field(default='', description='设置探查御魂装配分组')
     tomb_guard_switch: str = Field(default='', description='tomb_guard_switch_help')
     snowball_switch: str = Field(default='', description='snowball_switch_help')
@@ -97,9 +97,12 @@ class BondlingSwitchSoul(ConfigBase):
     def get_switch_by_name(self, switch_name: str) -> tuple[str, tuple[str | int, str | int]]:
         """根据名称获取对应的御魂预设"""
         group_team = getattr(self, switch_name, None)
-        if group_team is None or group_team.strip() == '' or ',' not in group_team or len(group_team.split(',')) != 2:
+        group_team = (group_team or '').replace('，', ',')
+        if group_team.count(',') != 1:
             return None, (None, None)
-        group, team = group_team.split(',')
+        group, team = (part.strip() for part in group_team.split(','))
+        if not group or not team:
+            return None, (None, None)
         if group.isdigit() and team.isdigit():
             return 'int', (int(group), int(team))
         return 'str', (group, team)

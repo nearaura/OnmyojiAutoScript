@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from fastapi import WebSocket, WebSocketDisconnect
 from datetime import datetime
 from module.config.utils import convert_to_underscore
+from module.config.todo import BOARD_NAME
 
 from module.logger import logger
 from module.server.main_manager import mm
@@ -26,7 +27,10 @@ async def script_test():
 
 @script_app.get('/script_menu')
 async def script_menu():
-    return mm.config_cache('template').gui_menu_list
+    menu = mm.config_cache('template').gui_menu_list
+    return {'待办任务' if key == 'Todo Task' else key:
+            [BOARD_NAME if item == 'Todo' else item for item in items]
+            for key, items in menu.items()}
 # ----------------------------------   配置文件管理   ----------------------------------
 @script_app.get('/config_list')
 async def config_list():
@@ -120,11 +124,16 @@ async def script_stop(script_name: str):
     return
 
 @script_app.get('/{script_name}/{task}/args')
-async def script_task(script_name: str, task: str):
-    return mm.config_cache(script_name).model.script_task(task)
+async def get_script_task(script_name: str, task: str):
+    config = mm.config_cache(script_name)
+    if task.lower() in ('todo', BOARD_NAME):
+        return config.todo_args()
+    return config.model.script_task(task)
 
 @script_app.put('/{script_name}/{task}/{group}/{argument}/value')
 async def script_task(script_name: str, task: str, group: str, argument: str, types: str, value):
+    if task.lower() in ('todo', BOARD_NAME):
+        return False
     try:
         match types:
             case 'integer':

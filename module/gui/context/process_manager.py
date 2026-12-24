@@ -360,8 +360,9 @@ class ProcessManager(QObject):
             logger.info(f'Script {config} is not running')
             return None
 
-
-
+    @Slot(str, result="QString")
+    def gui_todo_status(self, config: str) -> str:
+        return self.check_script(config).gui_todo_status()
 
     def start_log(self, config_name: str) -> Queue:
         """

@@ -53,16 +53,16 @@ class Script:
         self._emulator_down = False
         self.gui_update_task: Callable = None  # 回调函数, gui进程注册当每次config更新任务的时候更新gui的信息
         self.config_name = config_name
-        # Skip first restart
-        self.is_first_task = True
         # Failure count of tasks
         # Key: str, task name, value: int, failure count
         self.failure_record = {}
+        # Completed SixRealms runs survive task retries caused by recoverable game errors.
+        self._six_realms_completed_runs = 0
         # 运行loop的线程
         self.loop_thread: Thread = None
         # 跨进程排队管理器（仅在 queue_mode=True 时初始化）
         self.instance_guard: InstanceGuard = None
-        self.anti_ban_guard: AntiBanGuard = AntiBanGuard()
+        self.anti_ban_guard: AntiBanGuard = AntiBanGuard(config_name)
 
     @cached_property
     def config(self) -> "Config":
@@ -279,7 +279,11 @@ class Script:
                     "next_run": str(scheduler["next_run"])}
             key = self.config.model.type(key)
             result[key] = item
+        result['Todo'] = {'enable': False, 'next_run': '日常/周常完成情况'}
         return json.dumps(result)
+
+    def gui_todo_status(self) -> str:
+        return self.config.gui_todo_status()
 
     def _release_token_before_wait(func):
         @wraps(func)
@@ -351,18 +355,20 @@ class Script:
             self.config.task = task
             if self.state_queue:
                 self.state_queue.put({"schedule": self.config.get_schedule_data()})
-            now = datetime.now()
-            antiban_wake = self.anti_ban_guard.wake_time(now, self.config.script.anti_ban)
-            if antiban_wake is not None:
-                task.next_run = max(task.next_run, antiban_wake)
             if not self._try_acquire_queue_token():
                 del_cached_property(self, "config")
                 continue
+            now = datetime.now()
+            policy = self.config.script.anti_ban
+            earliest = self.anti_ban_guard.wake_time(now, policy) or now
+            next_run = self.anti_ban_guard.after_sleep(max(task.next_run, earliest), policy)
+            if next_run > max(task.next_run, now):
+                logger.info(f'防风控作息，{task.command} 延后至 {next_run:%Y-%m-%d %H:%M:%S}')
             # 任务时间到了返回任务名称
-            if task.next_run <= now:
+            if next_run <= now and not self._emulator_down:
                 return task.command
             # 根据策略执行等待逻辑
-            if not self._handle_wait_during_idle(task.next_run):
+            if not self._handle_wait_during_idle(next_run):
                 # 若等待被打断, 则刷新配置
                 del_cached_property(self, "config")
 
@@ -466,6 +472,9 @@ class Script:
         wake_time = next_run - startup_lead if startup_lead > timedelta(0) else next_run
         if wake_time < now:
             wake_time = now
+        policy = self.config.script.anti_ban
+        rest_end = self.anti_ban_guard.wake_time(now, policy) or now
+        wake_time = self.anti_ban_guard.after_sleep(max(wake_time, rest_end), policy)
 
         now = datetime.now()
         if wake_time > now:
@@ -477,7 +486,14 @@ class Script:
             logger.info("Wake emulator before next task")
             if not self._try_acquire_queue_token():
                 return False
+            if self.anti_ban_guard.wake_time(datetime.now(), self.config.script.anti_ban):
+                logger.info('已进入休息时段，推迟模拟器启动')
+                return False
             self._wake_emulator_if_needed()
+            logger.info("Run Restart immediately after emulator preheat")
+            if not self.run("Restart"):
+                logger.warning("Restart failed after emulator preheat; defer the scheduled task")
+                return False
 
         if wake_time < next_run:
             return self.wait_until(next_run)
@@ -498,11 +514,7 @@ class Script:
             self.device.emulator_stop()
             self._emulator_down = True
 
-            if not self._wait_until_with_emulator_preheat(next_run):
-                return False
-
-            self.run("Restart")
-            return True
+            return self._wait_until_with_emulator_preheat(next_run)
 
         if close_game_wait <= timedelta(0):
             logger.info("Close game during wait")
@@ -540,11 +552,7 @@ class Script:
             self.device.emulator_stop()
             self._emulator_down = True
 
-            if not self._wait_until_with_emulator_preheat(next_run):
-                return False
-
-            self.run("Restart")
-            return True
+            return self._wait_until_with_emulator_preheat(next_run)
 
         if IS_MACINTOSH and not self.device.app_is_running():
             logger.info("Game is not running before goto_main wait, run `Restart` first")
@@ -576,6 +584,14 @@ class Script:
             self.config.task_call('SoulsTidy')
             time.sleep(1)
 
+    def _recover_failed_task(self, command: str) -> bool:
+        self.config.task_call('Restart')
+        self.device.sleep(10)
+        if command == 'Exploration':
+            # 从异常处理结束时起算，不把排队等待或正常切换绘卷任务计为失败。
+            self.config.task_delay(task=command, success=False, start_time=datetime.now())
+        return False
+
     def run(self, command: str) -> bool:
         """
         :param command:  大写驼峰命名的任务名字
@@ -587,6 +603,9 @@ class Script:
         if not self._try_acquire_queue_token():
             return False
 
+        if command == 'Restart' and self.anti_ban_guard.wake_time(datetime.now(), self.config.script.anti_ban):
+            logger.info('当前处于休息时段，暂不执行 Restart')
+            return False
         if self.instance_guard and self.instance_guard.token_lost:
             logger.warning(f'Token lost, stopping emulator and rejoining queue')
             try:
@@ -597,6 +616,7 @@ class Script:
             self.instance_guard.release()
             return False
 
+        task_runner = None
         try:
             # A config reload or other scheduler interruption may make a due task
             # run before the planned preheat time. Never touch ADB while OAS knows
@@ -614,8 +634,22 @@ class Script:
             module_path = str(Path.cwd() / 'tasks' / command / (module_name+'.py'))
             logger.info(f'module_path: {module_path}, module_name: {module_name}')
             task_module = load_module(module_name, module_path)
-            task_module.ScriptTask(config=self.config, device=self.device).run()
+            task_runner = task_module.ScriptTask(config=self.config, device=self.device)
+            if command == 'SixRealms':
+                task_runner._completed_runs = self._six_realms_completed_runs
+            try:
+                with self.device.watch_static_screen():
+                    task_runner.run()
+            finally:
+                if command == 'SixRealms':
+                    self._six_realms_completed_runs = getattr(
+                        task_runner, '_completed_runs', self._six_realms_completed_runs)
         except TaskEnd:
+            if getattr(task_runner, 'todo_completed', False):
+                self.config.record_todo_completion(
+                    command, count=getattr(task_runner, 'todo_completion_count', 1))
+            if command == 'SixRealms':
+                self._six_realms_completed_runs = 0
             return True
         except GameNotRunningError as e:
             logger.warning(e)
@@ -629,18 +663,14 @@ class Script:
             logger.warning(f'Game stuck, {self.device.package} will be restarted in 10 seconds')
             logger.warning('If you are playing by hand, please stop Alas')
             self.config.notifier.push(title=f'{I18n.trans_zh_cn(command)}{command}', content=f"<{self.config_name}> GameStuckError or GameTooManyClickError")
-            self.config.task_call('Restart')
-            self.device.sleep(10)
-            return False
+            return self._recover_failed_task(command)
         except GameBugError as e:
             logger.warning(e)
             self.save_error_log()
             self.exception_handler(e=e, command=command)
             logger.warning('An error has occurred in Azur Lane game client, Alas is unable to handle')
             logger.warning(f'Restarting {self.device.package} to fix it')
-            self.config.task_call('Restart')
-            self.device.sleep(10)
-            return False
+            return self._recover_failed_task(command)
         except GamePageUnknownError as e:
             logger.info('Game server may be under maintenance or network may be broken, check server status now')
             # 这个还不重要 留着坑填
@@ -648,9 +678,7 @@ class Script:
             self.save_error_log()
             self.exception_handler(e=e, command=command)
             self.config.notifier.push(title=f'{I18n.trans_zh_cn(command)}{command}', content=f"<{self.config_name}> GamePageUnknownError")
-            self.config.task_call('Restart')
-            self.device.sleep(10)
-            return False
+            return self._recover_failed_task(command)
         except ScriptError as e:
             logger.critical(e)
             self.exception_handler(e=e, command=command)
@@ -720,30 +748,15 @@ class Script:
 
             # Get task
             task = self.get_next_task()
-            # Skip first restart
-            if self.is_first_task and task == 'Restart':
-                logger.info('Skip task `Restart` at scheduler start')
-                self.config.task_delay(task='Restart', success=True, server=True)
-                del_cached_property(self, 'config')
-                continue
+            _ = self.device
 
-            if self._emulator_down:
-                self.device = Device(self.config)
-                self._emulator_down = False
-            else:
-                _ = self.device
-
-            # 桌面模式：客户端刚被自动拉起时停在登录页（_desktop_login_done=False），
-            # 此时 app_is_running() 返回 False。若下一个任务是 gameplay，先强制走 Restart
-            # 登录流程把游戏带到庭院主界面，避免 gameplay 在登录页盲点后被迫重启。
-            # 注意：不能只靠 task_call('Restart') 排队，因为 get_next_task 按 next_run 取最早
-            # 到期的任务，Exploration 等的 next_run 是 2023 永远更优先，Restart 永远排不上去，
-            # 所以这里直接把 task 改写成 Restart 并落进下方 Run 分支执行。
-            if task != 'Restart' and (getattr(self.device, 'is_desktop', False) or IS_MACINTOSH) \
-                    and not self.device.app_is_running():
-                logger.info('Game client not running, run `Restart` to launch and login first')
+            # Before any task, ensure the game client is running. This also covers
+            # emulator preheat: start/login the game before the originally scheduled task.
+            # Rewrite the current task instead of only queueing Restart; the original
+            # due task remains pending and runs after Restart succeeds.
+            if task != 'Restart' and not self.device.app_is_running():
+                logger.info('Game client not running, run Restart before scheduled task')
                 task = 'Restart'
-                self.is_first_task = False
 
             # Run
             logger.info(f'Scheduler: Start task `{task}`')
@@ -755,7 +768,6 @@ class Script:
             success = self.run(inflection.camelize(task))
             self.config.model.running_task = ''
             logger.info(f'Scheduler: End task `{task}`')
-            self.is_first_task = False
             self.anti_ban_guard.record_active((datetime.now() - _task_start).total_seconds())
 
             # Check failures
@@ -770,16 +782,31 @@ class Script:
                                 "Please read the help text of the options.")
                 logger.critical("Possible reason #2: There is a problem with this task. "
                                 "Please contact developers or try to fix it yourself.")
-                logger.critical('Request human takeover')
-                # 添加失败三次的推送通知
+                # 连续失败达到阈值后统一走模拟器重启流程，不在这里请求人工接管。
                 self.config.notifier.push(
                     title=f'{I18n.trans_zh_cn(task)}{task}',
-                    content=f"<{self.config_name}> 任务连续失败三次，请上线查看"
+                    content=f"<{self.config_name}> 任务连续失败三次，模拟器将在关闭 1 分钟后重启"
                 )
-                # 关闭模拟器
-                if self.config.script.error.error_repeated:
-                    self.device.emulator_stop()
-                exit(1)
+                logger.warning('Repeated task failures reached 3; restart emulator in 60 seconds')
+                stopped = self.device.emulator_stop()
+                if not stopped:
+                    logger.warning('Could not confirm emulator shutdown; will still try restart after 60 seconds')
+                self._emulator_down = True
+                time.sleep(60)
+                if self.anti_ban_guard.wake_time(datetime.now(), self.config.script.anti_ban):
+                    logger.info('休息期间推迟故障恢复，等待调度器唤醒模拟器')
+                    self.failure_record[task] = 0
+                    continue
+                try:
+                    self._wake_emulator_if_needed()
+                except Exception as e:
+                    logger.exception(f'Failed to restart emulator after repeated task failures: {e}')
+                    logger.critical('Request human takeover')
+                    exit(1)
+                self.failure_record[task] = 0
+                del_cached_property(self, 'config')
+                logger.info('Emulator restarted after repeated task failures; continue scheduler')
+                continue
 
             if success:
                 del_cached_property(self, 'config')

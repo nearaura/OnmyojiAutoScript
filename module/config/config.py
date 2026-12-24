@@ -16,6 +16,7 @@ from module.config.config_updater import ConfigUpdater
 from module.config.config_manual import ConfigManual
 from module.config.config_watcher import ConfigWatcher
 from module.config.config_menu import ConfigMenu
+from module.config.todo import TodoBoard
 from module.config.config_model import ConfigModel
 from module.config.config_state import ConfigState
 from module.config.scheduler import TaskScheduler
@@ -90,7 +91,7 @@ def name_to_function(name):
     return function
 
 
-class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
+class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu, TodoBoard):
 
     def __init__(self, config_name: str, task=None) -> None:
         """

@@ -39,10 +39,10 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
                     self.run_switch_soul(con.netherworld_group_team)
         if self.kirin_day:
             self.goto_page(page_hunt_kirin)
-            self.kirin()
+            self.todo_completed = self.kirin()
         else:
             self.goto_page(page_hunt)
-            self.netherworld()
+            self.todo_completed = self.netherworld()
         sleep(1)
 
         self.plan_tomorrow_hunt()
@@ -117,9 +117,9 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
                 # 今日已挑战
                 logger.warning('Today have already challenged the Kirin')
                 self.ui_click_until_disappear(self.I_UI_BACK_YELLOW)
-                return
+                return True
         logger.info('Start battle')
-        self.run_general_battle(self.config.hunt.kirin_battle_config)
+        return self.run_general_battle(self.config.hunt.kirin_battle_config)
 
     def netherworld(self):
         logger.hr('netherworld', 2)
@@ -142,9 +142,9 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
                 # 今日已挑战
                 logger.warning('Today have already challenged the Netherworld')
                 self.ui_click_until_disappear(self.I_UI_BACK_RED)
-                return
+                return True
         logger.info('Start battle')
-        self.run_general_battle(self.config.hunt.netherworld_battle_config)
+        return self.run_general_battle(self.config.hunt.netherworld_battle_config)
 
     def battle_wait(self, random_click_swipt_enable: bool) -> bool:
         """

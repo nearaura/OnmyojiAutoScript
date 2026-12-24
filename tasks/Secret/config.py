@@ -5,7 +5,7 @@ from datetime import timedelta
 from pydantic import BaseModel, Field
 
 from tasks.Component.config_scheduler import Scheduler as BaseScheduler
-from tasks.Component.config_base import ConfigBase, TimeDelta
+from tasks.Component.config_base import ConfigBase, Time, TimeDelta
 from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig
 from tasks.Component.SwitchSoul.switch_soul_config import SwitchSoulConfig
 
@@ -14,10 +14,12 @@ class Scheduler(BaseScheduler):
     failure_interval: TimeDelta = Field(default=TimeDelta(days=7), description='failure_interval_help')
 
 class SecretConfig(BaseModel):
+    secret_monday_time: Time = Field(default=Time(hour=9), title='周一运行时间',
+                                     description='secret_monday_time_help')
     secret_gold_50: bool = Field(title='Secret Gold 50', default=False, description='secret_gold_50_help')
     secret_gold_100: bool = Field(title='Secret Gold 100', default=False, description='secret_gold_100_help')
-    layer_10: bool = Field(title='Layer 10', default=False, description='layer_10_help')
-    layer_9: bool = Field(title='Layer 9', default=False)
+    layer_10: bool = Field(title='Layer 10', default=False, description='secret_layer_10_help')
+    layer_9: bool = Field(title='Layer 9', default=False, description='secret_layer_9_help')
 
 
 class Secret(ConfigBase):

@@ -672,7 +672,8 @@ class BaseTask(GlobalGameAssets, CostumeBase):
         return False
 
     def set_next_run(self, task: str, finish: bool = False,
-                     success: bool = None, server: bool = True, target: datetime = None) -> None:
+                     success: bool = None, server: bool = True, target: datetime = None,
+                     todo_completed: bool = None) -> None:
         """
         设置下次运行时间  当然这个也是可以重写的
         :param target: 可以自定义的下次运行时间
@@ -687,6 +688,9 @@ class BaseTask(GlobalGameAssets, CostumeBase):
         else:
             start_time = self.start_time
         self.config.task_delay(task, start_time=start_time, success=success, server=server, target=target)
+        # TaskEnd also covers failed and deferred runs. Keep their scheduling unchanged.
+        if (success is not None or todo_completed is not None) and task == self.config.model.running_task:
+            self.todo_completed = success if todo_completed is None else todo_completed
 
     def custom_next_run(self, task: str, custom_time: Time = None, time_delta: float = 1) -> None:
         """

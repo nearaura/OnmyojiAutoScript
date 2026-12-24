@@ -44,7 +44,8 @@ class GeneralBattle(BattleWait, GeneralBuff):
         if self.is_in_battle(False):
             self.green_mark(config.green_enable, config.green_mark)
         # 战中设置
-        win = self.battle_wait(random_click_swipt_enable=config.random_click_swipt_enable)
+        with self.device.watch_static_screen():
+            win = self.battle_wait(random_click_swipt_enable=config.random_click_swipt_enable)
         if win:
             return True
         else:
@@ -507,6 +508,7 @@ class GeneralBattle(BattleWait, GeneralBuff):
 
     def random_click_swipt(self):
         if 0 <= random.randint(0, 500) <= 3:  # 百分之4的概率
+            was_waiting = 'BATTLE_STATUS_S' in self.device.detect_record
             rand_type = random.randint(0, 2)
             match rand_type:
                 case 0:
@@ -515,8 +517,9 @@ class GeneralBattle(BattleWait, GeneralBuff):
                     self.swipe(self.S_BATTLE_RANDOM_LEFT, interval=20)
                 case 2:
                     self.swipe(self.S_BATTLE_RANDOM_RIGHT, interval=20)
-            # 重新设置为长战斗
-            # self.device.stuck_record_add('BATTLE_STATUS_S')
+            # Restore only an active battle wait cleared by the input.
+            if was_waiting and 'BATTLE_STATUS_S' not in self.device.detect_record:
+                self.device.stuck_record_add('BATTLE_STATUS_S')
         else:
             time.sleep(0.4)  # 这样的好像不对
 

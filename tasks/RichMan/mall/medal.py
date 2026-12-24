@@ -5,10 +5,6 @@ import time
 
 from module.logger import logger
 
-from tasks.GameUi.page import page_main, page_guild
-from tasks.GameUi.game_ui import GameUi
-from tasks.Component.Buy.buy import Buy
-from tasks.RichMan.assets import RichManAssets
 from tasks.RichMan.config import MedalRoom
 from tasks.RichMan.mall.friendship_points import FriendshipPoints
 
@@ -23,101 +19,59 @@ class Medal(FriendshipPoints):
             return
         self._enter_medal()
 
-        # 记录识别失败的商品，用于事后核对是否为售罄
-        not_found = []
+        # 单件商品需要核对购买弹窗；多件商品沿用各自的限购数量和单价。
+        items = [
+            ('black_daruma', self.I_ME_BLACK, self.I_ME_CHECK_BLACK, 480, 1, 1, True),
+            ('mystery_amulet', self.I_ME_BLUE, self.I_ME_CHECK_BLUE, 180, 1, 1, True),
+            ('ap_100', self.I_ME_AP, self.I_ME_CHECK_AP, 120, 1, 1, True),
+            ('random_soul', self.I_ME_SOULS, self.I_ME_CHECK_SOULS, 320, 1, 1, True),
+            ('white_daruma', self.I_ME_WHITE, None, 100, 2, 2, True),
+            ('challenge_pass', self.I_ME_CHALLENGE_PASS, None, 30, con.challenge_pass, 10, True),
+            ('red_daruma', self.I_ME_RED, None, 30, con.red_daruma, 99, False),
+            ('broken_amulet', self.I_ME_BROKEN, None, 20, con.broken_amulet, 99, False),
+        ]
+        pending = [item for item in items if getattr(con, item[0])]
+        for scan in range(2):
+            missing = []
+            for item in pending:
+                _, button, check, price, quantity, batch, limited = item
+                if not self._find_medal_item(button, limited):
+                    missing.append(item)
+                    continue
 
-        # 黑蛋
-        if con.black_daruma:
-            self.screenshot()
-            if self.appear(self.I_ME_BLACK):
-                self.buy_mall_one(buy_button=self.I_ME_BLACK, buy_check=self.I_ME_CHECK_BLACK,
-                                  money_ocr=self.O_MALL_RESOURCE_3, buy_money=480)
+                # 一旦进入购买流程，即使结果未知也不再补单。
+                if check is not None:
+                    self.buy_mall_one(buy_button=button, buy_check=check,
+                                      money_ocr=self.O_MALL_RESOURCE_3, buy_money=price,
+                                      use_current_frame=True)
+                else:
+                    money = self.I_MALL_RESOURCE_MEDAL.build_mall_resource_ocr(self.device.image)
+                    self.buy_mall_more(buy_button=button, remain_number=limited, money_ocr=money,
+                                       buy_number=quantity, buy_max=batch, buy_money=price,
+                                       use_current_frame=True)
+                # 购买后已售商品移到末尾，等重新排列完成再识别下一件。
+                time.sleep(0.8)
+            if not missing:
+                break
+            names = ', '.join(item[0] for item in missing)
+            if scan == 0:
+                logger.info(f'Medal: recheck unrecognized items: {names}')
+                pending = missing
             else:
-                not_found.append('black_daruma')
-        # 蓝票
-        if con.mystery_amulet:
-            self.screenshot()
-            if self.appear(self.I_ME_BLUE):
-                self.buy_mall_one(buy_button=self.I_ME_BLUE, buy_check=self.I_ME_CHECK_BLUE,
-                                  money_ocr=self.O_MALL_RESOURCE_3, buy_money=180)
-            else:
-                not_found.append('mystery_amulet')
-        # 体力100
-        if con.ap_100:
-            self.screenshot()
-            if self.appear(self.I_ME_AP):
-                self.buy_mall_one(buy_button=self.I_ME_AP, buy_check=self.I_ME_CHECK_AP,
-                                  money_ocr=self.O_MALL_RESOURCE_3, buy_money=120)
-            else:
-                not_found.append('ap_100')
-        # 随机御魂
-        if con.random_soul:
-            self.screenshot()
-            if self.appear(self.I_ME_SOULS):
-                self.buy_mall_one(buy_button=self.I_ME_SOULS, buy_check=self.I_ME_CHECK_SOULS,
-                                  money_ocr=self.O_MALL_RESOURCE_3, buy_money=320)
-            else:
-                not_found.append('random_soul')
-        # 两颗白蛋
-        if con.white_daruma:
-            self.screenshot()
-            if self.appear(self.I_ME_WHITE):
-                self.buy_mall_more(buy_button=self.I_ME_WHITE, remain_number=True, money_ocr=self.I_MALL_RESOURCE_MEDAL.build_mall_resource_ocr(self.device.image),
-                                   buy_number=2, buy_max=2, buy_money=100)
-            else:
-                not_found.append('white_daruma')
-        # 十张挑战券
-        if con.challenge_pass:
-            self.screenshot()
-            if self.appear(self.I_ME_CHALLENGE_PASS):
-                self.buy_mall_more(buy_button=self.I_ME_CHALLENGE_PASS, remain_number=True, money_ocr=self.I_MALL_RESOURCE_MEDAL.build_mall_resource_ocr(self.device.image),
-                                   buy_number=con.challenge_pass, buy_max=10, buy_money=30)
-            else:
-                not_found.append('challenge_pass')
-        # 红蛋
-        if con.red_daruma:
-            self.screenshot()
-            if self.appear(self.I_ME_RED):
-                self.buy_mall_more(buy_button=self.I_ME_RED, remain_number=False,
-                                   money_ocr=self.I_MALL_RESOURCE_MEDAL.build_mall_resource_ocr(self.device.image),
-                                   buy_number=con.red_daruma, buy_max=99, buy_money=30)
-            else:
-                not_found.append('red_daruma')
-        # 破碎的咒符
-        if con.broken_amulet:
-            self.screenshot()
-            if self.appear(self.I_ME_BROKEN):
-                self.buy_mall_more(buy_button=self.I_ME_BROKEN, remain_number=False,
-                                   money_ocr=self.I_MALL_RESOURCE_MEDAL.build_mall_resource_ocr(self.device.image),
-                                   buy_number=con.broken_amulet, buy_max=99, buy_money=20)
-            else:
-                not_found.append('broken_amulet')
-
-        # 有识别失败的商品：核对售罄数量，确认失败是否为"商品售罄"（正常情况），而非页面异常。
-        # 注意：页面上的售罄标签可能包含未配置购买的商品，因此用 >= 而非 ==，避免误报。
-        if not_found:
-            self.screenshot()
-            soldout_count = self.count_soldout()
-            if soldout_count >= len(not_found):
-                logger.info(f'Medal: {len(not_found)} item(s) not detected, sold out count is {soldout_count}, '
-                            f'the not-detected items are sold out, skip normally')
-            else:
-                logger.warning(f'Medal: {len(not_found)} item(s) not detected, but sold out count is only {soldout_count}, '
-                               f'some items may not be sold out, page may be abnormal, please check manually')
-
+                logger.warning(f'Medal: unavailable or unrecognized after recheck: {names}')
         time.sleep(1)
 
-    def count_soldout(self) -> int:
-        """
-        统计勋章商店页面中"售罄"标签的数量。
-        通过 OCR 检测商品区域内含"售"字的文本块（售罄标签），用于核对识别失败的商品是否均为售罄。
-        需要先调用 screenshot 保证 self.device.image 为最新画面。
-        :return: 售罄标签数量
-        """
-        results = self.O_SOLD_OUT.detect_and_ocr(self.device.image, logDisplay=False)
-        count = sum(1 for r in results if '售' in r.ocr_text)
-        logger.info(f'Medal sold out count: {count}')
-        return count
+    def _find_medal_item(self, button, limited: bool) -> bool:
+        # 只看目标商品自身的剩余次数，其他商品的售罄标记不能证明它已售罄。
+        for attempt in range(4):
+            if attempt:
+                time.sleep(0.5)
+            self.screenshot()
+            if not self.appear(self.I_SIDE_CHECK_MEDAL) or not self.appear(button):
+                continue
+            if not limited or self._special_check_remain(button) > 0:
+                return True
+        return False
 
 
 if __name__ == '__main__':
