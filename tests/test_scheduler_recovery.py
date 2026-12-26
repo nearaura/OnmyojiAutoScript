@@ -1,10 +1,12 @@
 """Exercise the scheduler without starting a game, emulator or queue worker."""
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from unittest.mock import Mock, call, patch
 
 from module.exception import GameNotRunningError, RequestHumanTakeover, TaskEnd
 from script import InstanceGuard, Script
+from tasks.Script.config_device import Device as DeviceConfig
+from tasks.Script.config_desktop import Desktop
 
 
 class SchedulerRecoveryTests(unittest.TestCase):
@@ -80,16 +82,124 @@ class SchedulerRecoveryTests(unittest.TestCase):
         self.assertFalse(self.scheduler._try_acquire_queue_token())
         sleep.assert_called_once_with(InstanceGuard.POLL_INTERVAL)
 
-    def test_task_due_during_queue_wait_skips_idle_actions(self):
-        now = datetime.now()
+    def _queue_at_night(self):
+        before = datetime(2026, 12, 25, 22, 59, 58)
+        self.config.script.optimization.queue_mode = True
+        self.config.script.optimization.when_task_queue_empty = 'goto_main'
+        self.scheduler.instance_guard = Mock(token_lost=False)
+        self.scheduler.instance_guard.try_acquire.side_effect = [False, True]
         task = self.config.get_next.return_value
         task.command = 'RealmRaid'
-        task.next_run = now + timedelta(seconds=1)
-        self.scheduler.anti_ban_guard.wake_time = Mock(return_value=None)
+        task.next_run = before + timedelta(seconds=1)
+        return before
+
+    def test_task_due_during_queue_wait_skips_idle_actions(self):
+        before = self._queue_at_night()
+        self.config.script.anti_ban.enable = False
         self.scheduler._handle_wait_during_idle = Mock(side_effect=AssertionError)
-        with patch('script.datetime') as clock:
-            clock.now.side_effect = [now, now + timedelta(seconds=3)]
+        with patch('script.datetime') as clock, patch('script.time.sleep') as pause:
+            clock.now.return_value = before
+            pause.side_effect = lambda seconds: setattr(clock.now, 'return_value', before + timedelta(seconds=seconds))
             self.assertEqual(self.scheduler.get_next_task(), 'RealmRaid')
+        pause.assert_called_once_with(InstanceGuard.POLL_INTERVAL)
+
+    def test_queue_wait_crosses_sleep_start(self):
+        before = self._queue_at_night()
+        policy = self.config.script.anti_ban
+        policy.enable = True
+        policy.sleep_start, policy.sleep_end = time(23), time(7)
+        policy.daily_active_limit = timedelta(0)
+        self.scheduler._handle_wait_during_idle = Mock(side_effect=StopIteration)
+        with patch('script.datetime') as clock, patch('script.time.sleep') as pause:
+            clock.now.return_value = before
+            pause.side_effect = lambda seconds: setattr(clock.now, 'return_value', before + timedelta(seconds=seconds))
+            with self.assertRaises(StopIteration):
+                self.scheduler.get_next_task()
+        self.scheduler._handle_wait_during_idle.assert_called_once_with(datetime(2026, 12, 26, 7))
+
+    @patch('script.time.sleep')
+    @patch('script.datetime')
+    def test_sleep_releases_token_only_for_long_waits_with_due_tasks(self, clock, pause):
+        self._queue_at_night()
+        policy = self.config.script.anti_ban
+        policy.enable = True
+        policy.sleep_start, policy.sleep_end = time(23), time(7)
+        policy.daily_active_limit = timedelta(0)
+        self.config.script.optimization.queue_idle_threshold = 10
+        self.config.pending_task = [self.config.get_next.return_value]
+        self.config.should_reload.return_value = True
+        guard = self.scheduler.instance_guard
+        guard.should_release.return_value = False
+        clock.now.return_value = datetime(2026, 12, 25, 23, 0, 1)
+        self.scheduler.wait_until(clock.now.return_value + timedelta(minutes=2))
+        guard.release.assert_not_called()
+        self.scheduler.wait_until(datetime(2026, 12, 26, 7))
+        guard.release.assert_called_once()
+
+    @patch('script.time.sleep')
+    def test_first_reliable_denial_closes_device_once_after_lock_error(self, pause):
+        self.config.script.optimization.queue_mode = True
+        self.config.script.optimization.when_task_queue_empty = 'close_game'
+        self.scheduler.instance_guard = Mock()
+        self.scheduler.instance_guard.try_acquire.side_effect = [OSError('locked'), False, False, True]
+        self.device.emulator_stop.side_effect = lambda: pause.call_count == 1
+        self.assertTrue(self.scheduler._try_acquire_queue_token())
+        self.device.emulator_stop.assert_called_once()
+        self.assertTrue(self.scheduler._emulator_down)
+        self.config.start_watching.assert_called_once()
+
+    def test_reload_during_queue_wait_never_starts_previous_instance(self):
+        updated = Mock()
+        for cfg, serial in [(self.config, 'A'), (updated, 'B')]:
+            cfg.script.device = DeviceConfig(serial=serial, run_background_only=True)
+            cfg.script.desktop = Desktop()
+            cfg.script.optimization.queue_mode = True
+            cfg.script.optimization.when_task_queue_empty = 'close_game'
+            cfg.script.anti_ban.enable = False
+            cfg.get_next.return_value = Mock(command='RealmRaid', next_run=datetime.now() - timedelta(seconds=1))
+        self.config.should_reload.return_value = True
+        self.device.config = self.config
+        self.device.emulator_stop.return_value = True
+        self.scheduler.instance_guard = Mock(token_lost=False)
+        self.scheduler.instance_guard.try_acquire.side_effect = [False, True]
+        self.scheduler.run = Mock(side_effect=StopIteration)
+        with patch('script.time.sleep'), patch('module.config.config.Config', return_value=updated), \
+                patch('script.Device') as connect, patch('module.device.device.Device', connect):
+            connect.return_value.is_desktop = False
+            with self.assertRaises(StopIteration):
+                self.scheduler.loop()
+        self.device.emulator_stop.assert_called_once()
+        self.device.emulator_start.assert_not_called()
+        self.assertEqual(connect.call_count, 1)
+        self.assertIn(updated, [*connect.call_args.args, *connect.call_args.kwargs.values()])
+        self.assertFalse(self.scheduler._emulator_down)
+
+    def test_reload_compares_with_device_at_connection_time(self):
+        for serial in ('A', 'B'):
+            with self.subTest(serial=serial):
+                scheduler = Script('offline')
+                scheduler.config = self.config
+                self.config.script.device = DeviceConfig(serial='A')
+                self.config.script.desktop = Desktop()
+                updated = Mock()
+                updated.script.device = DeviceConfig(serial=serial, emulator_window_minimize=True)
+                updated.script.desktop = Desktop()
+
+                with patch('script.Device', return_value=self.device) as connect, \
+                        patch('module.device.device.Device', connect), \
+                        patch('module.config.config.Config', return_value=updated):
+                    self.assertIs(scheduler.device, self.device)
+                    scheduler._emulator_down = True
+                    # task_delay 可先原地刷新配置，这时旧配置也已经指向新设备。
+                    self.config.script = updated.script
+                    scheduler._reload_config()
+                    scheduler._wake_emulator_if_needed()
+                if serial == 'A':
+                    self.device.emulator_start.assert_called_once()
+                else:
+                    self.device.emulator_start.assert_not_called()
+                    self.assertNotIn('device', scheduler.__dict__)
+                self.device.reset_mock()
 
     def test_scheduler_exit_removes_queue_entry_even_on_failure(self):
         guard = self.scheduler.instance_guard = Mock()

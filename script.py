@@ -51,6 +51,7 @@ class Script:
         self.server = None
         self.state_queue: Queue = None
         self._emulator_down = False
+        self._connected_target = None
         self.gui_update_task: Callable = None  # 回调函数, gui进程注册当每次config更新任务的时候更新gui的信息
         self.config_name = config_name
         # Skip first restart
@@ -77,12 +78,16 @@ class Script:
             logger.exception(e)
             exit(1)
 
+    def _connect_device(self) -> Device:
+        device = Device(self.config)
+        # task_delay 会原地重载配置，不能从旧配置对象反推已连接的设备。
+        self._connected_target = self._device_target(self.config)
+        return device
+
     @cached_property
     def device(self) -> "Device":
         try:
-            from module.device.device import Device
-            device = Device(config=self.config)
-            return device
+            return self._connect_device()
         except RequestHumanTakeover:
             logger.critical('Request human takeover')
             exit(1)
@@ -284,12 +289,18 @@ class Script:
     def _release_token_before_wait(func):
         @wraps(func)
         def wrapper(self, future):
-            if self.instance_guard and self.instance_guard.should_release(
-                pending_task=self.config.pending_task,
-                waiting_task=self.config.waiting_task,
-                idle_threshold_minutes=self.config.script.optimization.queue_idle_threshold
-            ):
-                self.instance_guard.release()
+            if self.instance_guard:
+                threshold = self.config.script.optimization.queue_idle_threshold
+                # 休息时即使有到期任务也无法运行。预热前的短等待仍保留执行权。
+                now = datetime.now()
+                wake = self.anti_ban_guard.wake_time(now, self.config.script.anti_ban)
+                long_rest = wake is not None and min(wake, future) > now + timedelta(minutes=threshold)
+                if long_rest or self.instance_guard.should_release(
+                    pending_task=self.config.pending_task,
+                    waiting_task=self.config.waiting_task,
+                    idle_threshold_minutes=threshold,
+                ):
+                    self.instance_guard.release()
             return func(self, future)
         return wrapper
 
@@ -351,20 +362,35 @@ class Script:
             self.config.task = task
             if self.state_queue:
                 self.state_queue.put({"schedule": self.config.get_schedule_data()})
-            now = datetime.now()
-            antiban_wake = self.anti_ban_guard.wake_time(now, self.config.script.anti_ban)
-            if antiban_wake is not None:
-                task.next_run = max(task.next_run, antiban_wake)
             if not self._try_acquire_queue_token():
-                del_cached_property(self, "config")
+                self._reload_config()
                 continue
-            # 任务时间到了返回任务名称
-            if task.next_run <= datetime.now():
+
+            # 排队期间可能跨过休息时间，按拿到执行权的时刻重新判断。
+            now = datetime.now()
+            wake = self.anti_ban_guard.wake_time(now, self.config.script.anti_ban)
+            next_run = max(task.next_run, wake) if wake is not None else task.next_run
+            if next_run <= now:
                 return task.command
-            # 根据策略执行等待逻辑
-            if not self._handle_wait_during_idle(task.next_run):
-                # 若等待被打断, 则刷新配置
-                del_cached_property(self, "config")
+            if not self._handle_wait_during_idle(next_run):
+                self._reload_config()
+
+    @staticmethod
+    def _device_target(config):
+        device, desktop = config.script.device, config.script.desktop
+        if desktop.enable:
+            return ('desktop', desktop.profile_dir, desktop.game_path, device.handle)
+        return ('emulator', device.serial, device.emulatorinfo_type,
+                device.emulatorinfo_name, device.emulatorinfo_path, device.handle)
+
+    def _reload_config(self):
+        del_cached_property(self, 'config')
+        if 'device' in self.__dict__ and self._connected_target != self._device_target(self.config):
+            # 旧设备的 emulator_start 会先停止旧实例。新目标等拿到执行权后再连接。
+            logger.info('Device target changed, discard cached device')
+            del_cached_property(self, 'device')
+            self._connected_target = None
+            self._emulator_down = False
 
     def _try_acquire_queue_token(self) -> bool:
         """
@@ -383,6 +409,8 @@ class Script:
 
         waiting = False
         queue_error = False
+        close_pending = (self.config.script.optimization.when_task_queue_empty == 'close_game'
+                         and not self._emulator_down and 'device' in self.__dict__)
         while True:
             try:
                 if self.instance_guard is None:
@@ -401,14 +429,15 @@ class Script:
                 waiting = True
                 self.config.start_watching()
                 logger.info(f"[Queue] '{self.config_name}' waiting for execution token...")
-                if (not queue_error and self.config.script.optimization.when_task_queue_empty == 'close_game'
-                        and not self._emulator_down and 'device' in self.__dict__):
-                    try:
-                        if self.device.emulator_stop():
-                            self._emulator_down = True
-                            logger.info("[Queue] Emulator closed during queue wait")
-                    except Exception as e:
-                        logger.warning(f"[Queue] Failed to close emulator: {e}")
+            # 首次读取出错并不代表需要排队，等到确实未获执行权时再关闭一次。
+            if close_pending and not queue_error:
+                close_pending = False
+                try:
+                    if self.device.emulator_stop():
+                        self._emulator_down = True
+                        logger.info("[Queue] Emulator closed during queue wait")
+                except Exception as e:
+                    logger.warning(f"[Queue] Failed to close emulator: {e}")
 
             time.sleep(InstanceGuard.POLL_INTERVAL)
             if self.config.should_reload():
@@ -444,13 +473,9 @@ class Script:
             return
 
         logger.info("Emulator is down; start it before connecting to ADB")
-        if getattr(self.device, 'is_desktop', False):
-            # Desktop clients have no emulator lifecycle; Device initialization relaunches the client.
-            self.device = Device(self.config)
-        else:
-            if not self.device.emulator_start():
-                raise RequestHumanTakeover('Failed to start emulator after idle shutdown')
-            self.device = Device(self.config)
+        if not self.device.is_desktop and not self.device.emulator_start():
+            raise RequestHumanTakeover('Failed to start emulator after idle shutdown')
+        self.device = self._connect_device()
         self._emulator_down = False
 
     def _wait_until_with_emulator_preheat(self, next_run: datetime) -> bool:
@@ -735,7 +760,7 @@ class Script:
             if self.is_first_task and task == 'Restart':
                 logger.info('Skip task `Restart` at scheduler start')
                 self.config.task_delay(task='Restart', success=True, server=True)
-                del_cached_property(self, 'config')
+                self._reload_config()
                 continue
 
             self._wake_emulator_if_needed()
@@ -789,11 +814,11 @@ class Script:
                 exit(1)
 
             if success:
-                del_cached_property(self, 'config')
+                self._reload_config()
                 continue
             elif self.config.script.error.handle_error:
                 # self.config.task_delay(success=False)
-                del_cached_property(self, 'config')
+                self._reload_config()
                 # self.checker.check_now()
                 continue
             else:

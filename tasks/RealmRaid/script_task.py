@@ -16,6 +16,7 @@ from tasks.Component.GeneralBattle.battle_wait import battle_wait_strategy
 
 
 from module.logger import logger
+from module.ocr.sub_ocr import correct_digit_text
 from module.exception import TaskEnd
 from module.atom.image_grid import ImageGrid
 from module.atom.image import RuleImage
@@ -279,32 +280,33 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             return True
         return False
 
-    def _defer_raid(self, reason: str):
-        # 页面状态未知，避免盲点返回或把识别失败当作正常耗尽。
-        logger.warning(f'{reason}, retry RealmRaid after failure interval')
-        self.set_next_run(task='RealmRaid', success=False, finish=True, server=False)
-        raise TaskEnd
-
     def check_ticket(self, base: int = 0) -> bool:
         """有票且达到基准才继续，连续识别失败按失败间隔重试。"""
         if base < 0 or base > 30:
             logger.warning(f'It is not a valid base {base}')
             base = 0
+        previous_low = None
         for attempt in range(3):
             # wait_until_appear 每次都会重新截图，避免重复识别上一帧。
             if not self.wait_until_appear(self.I_BACK_RED, wait_time=10):
-                self._defer_raid('Realm raid page not found')
-            current, _, total = self.O_NUMBER.ocr(self.device.image)
+                self.defer_ticket_check('Realm raid page not found')
+            # 先保留原始分隔符，避免通用数字清洗把 0/30x8 拼成 0/308。
+            text = self.O_NUMBER.ocr_single_line(self.device.image, raw=True)
+            current, _, total = self.O_NUMBER.ocr_str_digit_counter(correct_digit_text(text))
             if total > 0 and 0 <= current <= total:
-                if current == 0 or current < base:
+                if current > 0 and current >= base:
+                    return True
+                if previous_low == (current, total):
                     logger.info(f'Not enough raid tickets: {current}/{total}, base: {base}')
                     return False
-                return True
+                previous_low = (current, total)
+                continue
 
-            logger.warning(f'Invalid raid ticket count: {current}/{total} (attempt {attempt + 1}/3)')
+            previous_low = None
+            logger.warning(f'Invalid raid ticket count: {text!r} (attempt {attempt + 1}/3)')
             if attempt == 0:
                 self.reward_detect_click()
-        self._defer_raid('Unable to read raid tickets')
+        self.defer_ticket_check('Unable to read raid tickets')
 
     @cached_property
     def order_medal(self) -> ImageGrid:
@@ -408,7 +410,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         if screenshot:
             self.screenshot()
         if not self.wait_until_appear(self.I_BACK_RED, wait_time=10):
-            self._defer_raid('Realm raid page not found after battle')
+            self.defer_ticket_check('Realm raid page not found after battle')
         text = self.O_TEXT.ocr(self.device.image)
         if not re.search(r'[\u4e00-\u9fff]', text):
             return False
@@ -417,10 +419,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         while time.monotonic() < deadline:
             self.screenshot()
             text = self.O_TEXT.ocr(self.device.image)
-            if not re.search(r'[\u4e00-\u9fff]', text) and re.search(r'\d+/\d+', text):
+            if re.fullmatch(r'\d+\s*/\s*\d+', correct_digit_text(text.strip())):
                 return True
             self.appear_then_click(self.I_SOUL_RAID, interval=1.5)
-        self._defer_raid('Timed out waiting for raid reward to clear')
+        self.defer_ticket_check('Timed out waiting for raid reward to clear')
 
     def check_refresh(self, screenshot: bool=True) -> bool:
         """

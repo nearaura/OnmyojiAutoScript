@@ -161,8 +161,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             try:
                 method_func = getattr(self, f'_run_{climb_type}')
                 method_func()
-                if self.ticket_read_failed:
-                    break
             except LimitCountOut as e:
                 while 1:
                     self.screenshot()
@@ -183,9 +181,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # 返回庭院
         logger.hr("Exit Shikigami", 2)
         self.goto_page(game.page_main)
-        if self.ticket_read_failed:
-            self.set_next_run(task="ActivityShikigami", success=False, finish=True, server=False)
-            raise TaskEnd
         if self.conf.general_climb.active_souls_clean:
             self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         self.set_next_run(task="ActivityShikigami", success=True)
@@ -242,7 +237,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # self.switch_climb_mode_in_game('pass')
 
         ocr_limit_timer = Timer(1).start()
-        click_limit_timer = Timer(4).start()
+        missing_fire = Timer(10)
         while 1:
             self.screenshot()
             self.put_status()
@@ -255,7 +250,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if not ocr_limit_timer.reached():
                 continue
             ocr_limit_timer.reset()
-            if not self.ocr_appear(self.O_FIRE):
+            if not self._challenge_ready(missing_fire):
                 continue
             #  --------------------------------------------------------------
             self.lock_team(self.conf.general_battle)
@@ -290,6 +285,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # self.switch_climb_mode_in_game('ap')
 
         ocr_limit_timer = Timer(1).start()
+        missing_fire = Timer(10)
         while 1:
             self.screenshot()
             self.put_status()
@@ -297,7 +293,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if not ocr_limit_timer.reached():
                 continue
             ocr_limit_timer.reset()
-            if not self.ocr_appear(self.O_FIRE):
+            if not self._challenge_ready(missing_fire):
                 self.appear_then_click(self.I_CHECK_BATTLE_MAIN, interval=4)
                 continue
             #  --------------------------------------------------------------
@@ -332,12 +328,12 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         self.ui_clicks([self.I_TO_BATTLE_BOSS],
                        stop=self.I_CHECK_BATTLE_BOSS, interval=1)
 
-
+        missing_fire = Timer(10)
         while 1:
             self.screenshot()
             self.put_status()
             # --------------------------------------------------------------
-            if not self.ocr_appear(self.O_FIRE):
+            if not self._challenge_ready(missing_fire):
                 self.appear_then_click(self.I_CHECK_BATTLE_BOSS, interval=4)
                 continue
 

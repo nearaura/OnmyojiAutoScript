@@ -243,8 +243,6 @@ class ScriptTask(Foot):
                 if getattr(self.conf.daily_training, f'limit_{self.climb_type}') > 0:
                     method_func = getattr(self, f'_run_{climb_type}')
                     method_func()
-                    if self.ticket_read_failed:
-                        break
             except LimitCountOut as e:
                 self.ui_click(self.I_UI_BACK_YELLOW, stop=self.I_TO_BATTLE_MAIN, interval=1)
             except LimitTimeOut as e:
@@ -256,9 +254,6 @@ class ScriptTask(Foot):
         # 返回庭院
         logger.hr("Exit BudokaiTournament", 2)
         self.goto_page(game.page_main)
-        if self.ticket_read_failed:
-            self.set_next_run(task="BudokaiTournament", success=False, finish=True, server=False)
-            raise TaskEnd
         if self.conf.daily_training.active_souls_clean:
             self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         self.set_next_run(task="BudokaiTournament", success=True)
@@ -274,7 +269,7 @@ class ScriptTask(Foot):
         self.switch_soul(self.I_BATTLE_MAIN_TO_RECORDS, self.I_CHECK_BATTLE_MAIN)
 
         ocr_limit_timer = Timer(1).start()
-        click_limit_timer = Timer(4).start()
+        missing_fire = Timer(10)
         while 1:
             self.screenshot()
             self.put_status()
@@ -287,7 +282,7 @@ class ScriptTask(Foot):
             if not ocr_limit_timer.reached():
                 continue
             ocr_limit_timer.reset()
-            if not self.ocr_appear(self.O_FIRE):
+            if not self._challenge_ready(missing_fire):
                 continue
             #  --------------------------------------------------------------
             self.lock_team(self.conf.general_battle)
