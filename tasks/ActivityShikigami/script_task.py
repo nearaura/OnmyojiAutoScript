@@ -161,6 +161,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             try:
                 method_func = getattr(self, f'_run_{climb_type}')
                 method_func()
+                if self.ticket_read_failed:
+                    break
             except LimitCountOut as e:
                 while 1:
                     self.screenshot()
@@ -181,6 +183,9 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # 返回庭院
         logger.hr("Exit Shikigami", 2)
         self.goto_page(game.page_main)
+        if self.ticket_read_failed:
+            self.set_next_run(task="ActivityShikigami", success=False, finish=True, server=False)
+            raise TaskEnd
         if self.conf.general_climb.active_souls_clean:
             self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         self.set_next_run(task="ActivityShikigami", success=True)
@@ -255,7 +260,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             #  --------------------------------------------------------------
             self.lock_team(self.conf.general_battle)
             if not self.check_tickets_enough():
-                logger.warning(f'No tickets left, wait for next time')
                 break
             if self.conf.general_climb.random_sleep:
                 random_sleep(probability=0.2)
@@ -299,7 +303,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             #  --------------------------------------------------------------
             self.lock_team(self.conf.general_battle)
             if not self.check_tickets_enough():
-                logger.warning(f'No tickets left, wait for next time')
                 break
             if self.conf.general_climb.random_sleep:
                 random_sleep(probability=0.2)
@@ -426,20 +429,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         :return: True 可以运行 or False
         """
         logger.hr(f'Check {self.climb_type} tickets')
-        if not self.wait_until_appear(self.O_FIRE, wait_time=3):
-            logger.warning(f'Detect fire fail, try reidentify')
-            return False
-        self.screenshot()
-        remain_times = 0
-        if self.climb_type == 'pass':
-            remain_times = self.O_REMAIN_PASS.ocr_digit(self.device.image)
-        if self.climb_type == 'ap':
-            remain_times = self.O_REMAIN_AP.ocr_digit(self.device.image)
-        if self.climb_type == 'boss':
-            _, remain_times, _ = self.O_REMAIN_BOSS.ocr_digit_counter(self.device.image)
-        if self.climb_type == 'ap100':
-            remain_times = self.O_REMAIN_AP100.ocr_digit(self.device.image)
-        return remain_times > 0
+        rule = getattr(self, f'O_REMAIN_{self.climb_type.upper()}')
+        return self._check_tickets(rule)
 
     def get_general_battle_conf(self) -> tasks.Component.GeneralBattle.config_general_battle.GeneralBattleConfig:
         from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig as gbc

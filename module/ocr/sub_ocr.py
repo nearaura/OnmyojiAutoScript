@@ -110,12 +110,6 @@ class Digit(Single):
         result = [char for char in result if char.isdigit()]
         result = ''.join(result)
 
-        # 如果结果全部是 '0' 且长度 >= 2，视为 OCR 错误（例如 900 → 00），强制设为 "1"
-        if result and all(ch == '0' for ch in result) and len(result) >= 2:
-            logger.warning(f'OCR [{self.name} {result}] all-zero with length>=2, force set to "1"')
-            result = '1'
-
-
         prev = result
         result = int(result) if result else 0
         if str(result) != prev:
@@ -155,17 +149,14 @@ class DigitCounter(Single):
 
     @classmethod
     def ocr_str_digit_counter(cls, result: str) -> tuple[int, int, int]:
-        result = re.search(r'(\d+)/(\d+)', result)
-        if result:
-            result = [int(s) for s in result.groups()]
-            current, total = int(result[0]), int(result[1])
-            # 不知道为什么加了这一句，妈的
-            # current = min(current, total)
+        match = re.search(r'(\d+)/(\d+)', result)
+        if match:
+            current, total = map(int, match.groups())
             if current > total:
                 logger.warning(f'[{cls.name}]: Current {current} is greater than total {total}')
             return current, total - current, total
         else:
-            logger.warning(f'Unexpected ocr result: {result}')
+            logger.warning(f'Unexpected ocr result: {result!r}')
             return 0, 0, 0
 
 

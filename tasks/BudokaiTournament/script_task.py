@@ -243,6 +243,8 @@ class ScriptTask(Foot):
                 if getattr(self.conf.daily_training, f'limit_{self.climb_type}') > 0:
                     method_func = getattr(self, f'_run_{climb_type}')
                     method_func()
+                    if self.ticket_read_failed:
+                        break
             except LimitCountOut as e:
                 self.ui_click(self.I_UI_BACK_YELLOW, stop=self.I_TO_BATTLE_MAIN, interval=1)
             except LimitTimeOut as e:
@@ -254,6 +256,9 @@ class ScriptTask(Foot):
         # 返回庭院
         logger.hr("Exit BudokaiTournament", 2)
         self.goto_page(game.page_main)
+        if self.ticket_read_failed:
+            self.set_next_run(task="BudokaiTournament", success=False, finish=True, server=False)
+            raise TaskEnd
         if self.conf.daily_training.active_souls_clean:
             self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         self.set_next_run(task="BudokaiTournament", success=True)
@@ -287,7 +292,6 @@ class ScriptTask(Foot):
             #  --------------------------------------------------------------
             self.lock_team(self.conf.general_battle)
             if not self.check_tickets_enough():
-                logger.warning(f'No tickets left, wait for next time')
                 break
             if self.conf.daily_training.random_sleep:
                 random_sleep(probability=0.2)
@@ -321,7 +325,6 @@ class ScriptTask(Foot):
             # 搜寻
             if self.appear(self.I_IMG1):
                 if not self.check_tickets_enough():
-                    logger.warning(f'No tickets left, wait for next time')
                     break
                 # self.put_status()
                 if cnt_scout >= self.conf.daily_training.limit_cultivation_drills:
@@ -349,7 +352,6 @@ class ScriptTask(Foot):
 
             self.lock_team(self.conf.general_battle)
             if not self.check_tickets_enough():
-                logger.warning(f'No tickets left, wait for next time')
                 if not self.ui_click(self.C_BOSS_DETAIL_CLOSE, stop=self.I_CHECK_BATTLE_BOSS,
                                      interval=1, timeout=10):
                     raise GameStuckError('Unable to close cultivation drills boss detail')
@@ -372,17 +374,9 @@ class ScriptTask(Foot):
         :return: True 可以运行 or False
         """
         logger.hr(f'Check {self.climb_type} tickets')
-        # apper_button = self.O_FIRE if self.climb_type == 'daily_training' else self.I_IMG3
-        if self.climb_type == 'daily_training' and not self.wait_until_appear(self.O_FIRE, wait_time=3):
-            logger.warning(f'Detect fire fail, try reidentify')
-            return False
-        self.screenshot()
-        remain_times = 0
         if self.climb_type == 'daily_training':
-            remain_times = self.O_REMAIN_AP.ocr_digit(self.device.image)
-        if self.climb_type == 'cultivation_drills':
-            remain_times= self.O_REMAIN_BOSS.ocr_digit(self.device.image)
-        return remain_times > 0
+            return self._check_tickets(self.O_REMAIN_AP)
+        return self._check_tickets(self.O_REMAIN_BOSS, wait_for_fire=False)
 
 
 

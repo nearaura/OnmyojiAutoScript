@@ -359,7 +359,7 @@ class Script:
                 del_cached_property(self, "config")
                 continue
             # 任务时间到了返回任务名称
-            if task.next_run <= now:
+            if task.next_run <= datetime.now():
                 return task.command
             # 根据策略执行等待逻辑
             if not self._handle_wait_during_idle(task.next_run):
@@ -378,45 +378,42 @@ class Script:
         """
         # 是否开启排队模式
         if not self.config.script.optimization.queue_mode:
-            if self.instance_guard:
-                self.instance_guard.remove_from_queue()
-                self.instance_guard = None
+            self._leave_queue()
             return True
 
-        # 懒加载instance_guard
-        if self.instance_guard is None:
-            try:
-                self.instance_guard = InstanceGuard(self.config_name)
-                logger.info(f"[Queue] Queue mode enabled for '{self.config_name}'")
-            except Exception:
-                self.instance_guard = None
-                return True
-
-        # 尝试获取执行权
-        if self.instance_guard.try_acquire():
-            return True
-
-        # 执行权获取失败，关闭模拟器并进入等待循环
-        logger.info(f"[Queue] '{self.config_name}' waiting for execution token...")
-        if (self.config.script.optimization.when_task_queue_empty == 'close_game'
-                and not self._emulator_down
-                and 'device' in self.__dict__):
-            try:
-                self.device.emulator_stop()
-                self._emulator_down = True
-                logger.info(f"[Queue] Emulator closed during queue wait")
-            except Exception:
-                pass
-        self.config.start_watching()
+        waiting = False
+        queue_error = False
         while True:
-            time.sleep(30)
+            try:
+                if self.instance_guard is None:
+                    self.instance_guard = InstanceGuard(self.config_name)
+                    logger.info(f"[Queue] Queue mode enabled for '{self.config_name}'")
+                if self.instance_guard.try_acquire():
+                    return True
+                queue_error = False
+            except Exception as e:
+                # 排队状态不明时禁止执行任务；同一次故障只记录一次。
+                if not queue_error:
+                    logger.exception(f"[Queue] Cannot acquire token for '{self.config_name}', retrying: {e}")
+                queue_error = True
 
+            if not waiting:
+                waiting = True
+                self.config.start_watching()
+                logger.info(f"[Queue] '{self.config_name}' waiting for execution token...")
+                if (not queue_error and self.config.script.optimization.when_task_queue_empty == 'close_game'
+                        and not self._emulator_down and 'device' in self.__dict__):
+                    try:
+                        if self.device.emulator_stop():
+                            self._emulator_down = True
+                            logger.info("[Queue] Emulator closed during queue wait")
+                    except Exception as e:
+                        logger.warning(f"[Queue] Failed to close emulator: {e}")
+
+            time.sleep(InstanceGuard.POLL_INTERVAL)
             if self.config.should_reload():
-                logger.info(f"[Queue] Config changed, re-evaluating")
+                logger.info("[Queue] Config changed, re-evaluating")
                 return False
-
-            if self.instance_guard.try_acquire():
-                return True
 
     def _handle_wait_during_idle(self, next_run: datetime) -> bool:
         """
@@ -621,7 +618,8 @@ class Script:
             logger.warning(e)
             self.exception_handler(e=e, command=command)
             self.config.task_call('Restart')
-            return True
+            # 安排重启不代表本次任务成功，保留调度器的连续失败保护。
+            return False
         except (GameStuckError, GameTooManyClickError) as e:
             logger.error(e)
             self.save_error_log()
@@ -670,11 +668,24 @@ class Script:
             self.config.notifier.push(title=f'{I18n.trans_zh_cn(command)}{command}', content=f"<{self.config_name}> Exception occured")
             exit(1)
 
+    def _leave_queue(self):
+        if self.instance_guard is None:
+            return
+        try:
+            self.instance_guard.remove_from_queue()
+        except Exception as e:
+            logger.warning(f"[Queue] Failed to remove '{self.config_name}' from queue: {e}")
+        finally:
+            self.instance_guard = None
+
     def loop(self):
-        """
-        Main loop of scheduler.
-        :return:
-        """
+        # GUI 进程可能在调度线程退出后继续运行，不能让心跳一直占用执行权。
+        try:
+            self._scheduler_loop()
+        finally:
+            self._leave_queue()
+
+    def _scheduler_loop(self):
         with _log_switch_lock:
             logger.set_file_logger(self.config_name, do_cleanup=True)
         start_day = date.today()
@@ -727,11 +738,7 @@ class Script:
                 del_cached_property(self, 'config')
                 continue
 
-            if self._emulator_down:
-                self.device = Device(self.config)
-                self._emulator_down = False
-            else:
-                _ = self.device
+            self._wake_emulator_if_needed()
 
             # 桌面模式：客户端刚被自动拉起时停在登录页（_desktop_login_done=False），
             # 此时 app_is_running() 返回 False。若下一个任务是 gameplay，先强制走 Restart
