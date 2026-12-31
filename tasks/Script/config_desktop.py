@@ -1,7 +1,13 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
+from enum import Enum
 from pydantic import BaseModel, Field
+
+
+class DesktopScreenshotMethod(str, Enum):
+    BITBLT = 'bitblt'
+    PRINTWINDOW = 'printwindow'
 
 
 class Desktop(BaseModel):
@@ -27,3 +33,7 @@ class Desktop(BaseModel):
     # Restart 遇到桌面客户端时，窗口存在也强制重启（杀进程重拉）
     restart_when_window_exists: bool = Field(
         default=False, description='restart_when_window_exists_help')
+    # 桌面后台截图方式：默认 bitblt；窗口被遮挡时可切换为 printwindow（独立子进程执行，超时/失败/全黑自动回退 bitblt）
+    screenshot_method: DesktopScreenshotMethod = Field(
+        default=DesktopScreenshotMethod.BITBLT,
+        description='desktop_screenshot_method_help')

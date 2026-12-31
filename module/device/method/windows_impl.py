@@ -13,7 +13,7 @@ from cached_property import cached_property
 from win32gui import (GetWindowText, EnumWindows, FindWindow, FindWindowEx,
                       IsWindow, GetWindowRect, GetWindowDC, DeleteObject,
                       SetForegroundWindow, IsWindowVisible, GetDC, GetParent,
-                      EnumChildWindows, SetForegroundWindow, GetClientRect)
+                      EnumChildWindows, SetForegroundWindow, GetClientRect, ReleaseDC)
 from win32con import (SRCCOPY, DESKTOPHORZRES, DESKTOPVERTRES, WM_LBUTTONUP,
                       WM_LBUTTONDOWN, WM_ACTIVATE, WA_ACTIVE, MK_LBUTTON,
                       WM_NCHITTEST, WM_SETCURSOR, HTCLIENT, WM_MOUSEMOVE,
@@ -31,6 +31,10 @@ from module.base.timer import timer
 from module.logger import logger
 from module.device.handle import Handle, window_scale_rate, EmulatorFamily
 from module.device.method.desktop_impl import dpi_awareness
+from module.device.method.printwindow_worker import (
+    PrintWindowClient,
+    should_crop_dpi_black_border,
+)
 
 
 
@@ -109,24 +113,69 @@ class Window(Handle):
                     'Desktop client window is minimized, screenshot unavailable. '
                     '请恢复游戏窗口（可被其他窗口遮挡，但不能最小化）'
                 )
-            hwndDc = GetDC(self.screenshot_handle_num)
-            mfcDc = CreateDCFromHandle(hwndDc)
-            saveDc = mfcDc.CreateCompatibleDC()
-            saveBitMap = CreateBitmap()
-            saveBitMap.CreateCompatibleBitmap(mfcDc, widthScreen, heightScreen)
-            saveDc.SelectObject(saveBitMap)
-            saveDc.BitBlt((0, 0), (widthScreen, heightScreen), mfcDc, (0, 0), SRCCOPY)
-            signedIntsArray = saveBitMap.GetBitmapBits(True)
-            imgSrceen = frombuffer(signedIntsArray, dtype='uint8')
-            imgSrceen.shape = (heightScreen, widthScreen, 4)
-            imgSrceen = cv2.cvtColor(imgSrceen, cv2.COLOR_BGR2RGB)
-            DeleteObject(saveBitMap.GetHandle())
-            saveDc.DeleteDC()
-            mfcDc.DeleteDC()
-        # 客户端锁定大小导致未校准到目标尺寸时兜底缩放，保证与资产同尺寸
+            hwnd = self.screenshot_handle_num
+            desktop_cfg = getattr(getattr(getattr(self, 'config', None), 'script', None), 'desktop', None)
+            method_raw = getattr(desktop_cfg, 'screenshot_method', 'bitblt')
+            method_val = getattr(method_raw, 'value', method_raw)
+            use_printwindow = str(method_val).lower() == 'printwindow'
+
+            imgSrceen = None
+            pw_ok = False
+            if use_printwindow:
+                client = getattr(self, '_printwindow_client', None)
+                if client is None:
+                    client = PrintWindowClient()
+                    self._printwindow_client = client
+                res = client.capture(hwnd, widthScreen, heightScreen)
+                if res is not None:
+                    raw, cand_w, cand_h = res
+                    pw_img = frombuffer(raw, dtype='uint8').reshape((heightScreen, widthScreen, 4))
+                    pw_img = cv2.cvtColor(pw_img, cv2.COLOR_BGR2RGB)
+                    # 部分显卡/系统下 PrintWindow 返回 True 但内容全黑，回退到 BitBlt
+                    if float(pw_img.mean()) >= 1.0:
+                        imgSrceen = pw_img
+                        pw_ok = True
+                        if should_crop_dpi_black_border(imgSrceen, cand_w, cand_h):
+                            imgSrceen = imgSrceen[:cand_h, :cand_w]
+                            widthScreen, heightScreen = cand_w, cand_h
+
+            if not pw_ok:
+                hwndDc = GetDC(hwnd)
+                if not hwndDc:
+                    raise RequestHumanTakeover(
+                        'Desktop client window DC unavailable, screenshot failed.'
+                    )
+                try:
+                    mfcDc = CreateDCFromHandle(hwndDc)
+                    saveDc = None
+                    saveBitMap = None
+                    oldBitMap = None
+                    try:
+                        saveDc = mfcDc.CreateCompatibleDC()
+                        saveBitMap = CreateBitmap()
+                        saveBitMap.CreateCompatibleBitmap(mfcDc, widthScreen, heightScreen)
+                        oldBitMap = saveDc.SelectObject(saveBitMap)
+                        saveDc.BitBlt((0, 0), (widthScreen, heightScreen), mfcDc, (0, 0), SRCCOPY)
+                        signedIntsArray = saveBitMap.GetBitmapBits(True)
+                        imgSrceen = frombuffer(signedIntsArray, dtype='uint8')
+                        imgSrceen.shape = (heightScreen, widthScreen, 4)
+                        imgSrceen = cv2.cvtColor(imgSrceen, cv2.COLOR_BGR2RGB)
+                    finally:
+                        if saveDc is not None and oldBitMap is not None:
+                            saveDc.SelectObject(oldBitMap)
+                        if saveBitMap is not None:
+                            bmp_handle = saveBitMap.GetHandle()
+                            if bmp_handle:
+                                DeleteObject(bmp_handle)
+                        if saveDc is not None:
+                            saveDc.DeleteDC()
+                finally:
+                    ReleaseDC(hwnd, hwndDc)
+        # 客户端锁定大小导致未校准到目标尺寸（或经过 DPI 裁剪）时缩放回 target_size
         target_w, target_h = self.screenshot_size
         if (widthScreen, heightScreen) != (target_w, target_h):
-            imgSrceen = cv2.resize(imgSrceen, (target_w, target_h))
+            interp = cv2.INTER_CUBIC if pw_ok else cv2.INTER_LINEAR
+            imgSrceen = cv2.resize(imgSrceen, (target_w, target_h), interpolation=interp)
         return imgSrceen
 
     @cached_property

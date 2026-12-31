@@ -13,6 +13,8 @@
   "window_pos_help": "多开时自动把窗口移到指定位置，格式 横,竖（如 0,0 / 660,0）；留空不移动。",
   "window_title": "窗口标题",
   "window_title_help": "多开时用来在任务栏区分实例：OAS 绑定该客户端时会把窗口标题改成它。\n留空 = 保持客户端默认标题，改动在下次启动或认领客户端时生效。识别和点击都不依赖标题，填不填都能正常跑。",
+  "screenshot_method": "桌面截图方式",
+  "desktop_screenshot_method_help": "桌面客户端后台截图方式：默认 bitblt（单帧约 5ms）；若窗口被遮挡时截到其他窗口，可切换为 printwindow（在独立子进程中执行，超时、失败或全黑自动回退 bitblt）。",
   "boss_limit_time": "单局Boss限制时间",
   "kirin_battle_config": "麒麟战斗配置",
   "netherworld_battle_config": "阴界之门战斗配置",
