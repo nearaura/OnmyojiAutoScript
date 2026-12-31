@@ -30,16 +30,19 @@ class ScriptProcess(ScriptWSManager):
         self.log_pipe_out, self.log_pipe_in = multiprocessing.Pipe(False)
         self.state_queue = multiprocessing.Queue()
         self.state: ScriptState = ScriptState.INACTIVE
+        self.playlist_status = None
         self._process = None
 
     async def start(self):
+        self.playlist_status = None
+        await self.broadcast_state({"playlist": None})
         self.state = ScriptState.RUNNING
         await self.broadcast_state({"state": self.state})
         if self._process:
             logger.warning(f'Script {self.config_name} is initialized')
         if self._process and self._process.is_alive():
             logger.warning(f'Script {self.config_name} is already running and first stop it')
-            self.stop()
+            await self.stop()
         self._process = multiprocessing.Process(target=func,
                                                 args=(self.config_name, self.state_queue, self.log_pipe_in,),
                                                 name=self.config_name,
@@ -47,8 +50,28 @@ class ScriptProcess(ScriptWSManager):
                                                 )
         self._process.start()
 
+    async def start_custom(self, target, args: tuple, playlist_status=None):
+        """启动自定义子进程（如任务串顺序执行器），复用日志与状态广播管道。"""
+        if self._process and self._process.is_alive():
+            await self.stop()
+        self.playlist_status = playlist_status
+        self.state = ScriptState.RUNNING
+        await self.broadcast_state({"state": self.state})
+        if playlist_status is not None:
+            await self.broadcast_state({"playlist": playlist_status})
+        self._process = multiprocessing.Process(
+            target=target,
+            args=args,
+            name=f"{self.config_name}-playlist",
+            daemon=True,
+        )
+        self._process.start()
+
     async def stop(self):
         self.state = ScriptState.INACTIVE
+        if self.playlist_status and self.playlist_status.get("running"):
+            self.playlist_status = {**self.playlist_status, "running": False, "finished": False}
+            await self.broadcast_state({"playlist": self.playlist_status})
         await self.broadcast_state({"state": self.state})
         if self._process is None:
             logger.warning(f'Script {self.config_name} process is removed')
@@ -78,8 +101,12 @@ class ScriptProcess(ScriptWSManager):
                     if not data:
                         await sleep(0.5)
                         continue
+                    if 'playlist' in data:
+                        self.playlist_status = data['playlist']
                     if 'state' in data and data['state'] == ScriptState.WARNING:
                         self.state = ScriptState.WARNING
+                    elif 'state' in data and data['state'] == ScriptState.INACTIVE:
+                        self.state = ScriptState.INACTIVE
                     await self.broadcast_state(data)
                 except QueueEmpty as e:
                     logger.warning(f'QueueEmpty: {e}')
