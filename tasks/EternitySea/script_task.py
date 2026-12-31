@@ -227,6 +227,8 @@ class ScriptTask(
         logger.info("Start run alone")
         self.goto_page(page_soul_zones)
         self._enter_eternity_sea()
+        layer = self._task_config.eternity_sea_config.layer
+        self.check_layer(layer)
 
         if self._task_config.general_battle_config.lock_team_enable == False:
             logger.critical(f"Only supports lock team mode")
@@ -294,15 +296,46 @@ class ScriptTask(
     def _task_config(self) -> EternitySea:
         return self.config.model.eternity_sea
 
+    def _is_layer_selected(self, y: int) -> bool:
+        """检查永生之海层数行右侧背景是否为选中红底（未选中 R-G≈9，选中 R-G≈85）。"""
+        ih, iw = self.device.image.shape[:2]
+        s = ih / 720.0
+        x1 = max(0, int(round(195 * s)))
+        x2 = min(iw, int(round(225 * s)))
+        y1 = max(0, y - int(round(8 * s)))
+        y2 = min(ih, y + int(round(8 * s)))
+        if x2 <= x1 or y2 <= y1:
+            return False
+        patch = self.device.image[y1:y2, x1:x2]
+        mean_rgb = patch.mean(axis=(0, 1))
+        return float(mean_rgb[0] - mean_rgb[1]) > 40.0
+
     def check_layer(self, layer: str) -> bool:
         """
-        检查挑战的层数, 并选中挑战的层
+        检查挑战的层数, 并选中挑战的层（校验红底高亮防止切入动画吞点击）
         :return:
         """
         pos = self.list_find(self.L_LAYER_LIST, layer)
-        if pos:
-            self.device.click(x=pos[0], y=pos[1])
-            return True
+        # OCR 常把「叁层」识别为「参层」，做一次容错匹配
+        if not pos and '叁' in str(layer):
+            pos = self.list_find(self.L_LAYER_LIST, str(layer).replace('叁', '参'))
+        if not pos:
+            logger.warning(f'EternitySea layer not found: {layer}')
+            return False
+        lx, ly = int(round(pos[0])), int(round(pos[1]))
+        timer = Timer(3.0).start()
+        click_timer = Timer(0.6)
+        while not timer.reached():
+            self.screenshot()
+            if self._is_layer_selected(ly):
+                logger.info(f'EternitySea layer selected: {layer} at ({lx}, {ly})')
+                return True
+            if click_timer.reached():
+                logger.info(f'EternitySea click layer {layer} at ({lx}, {ly})')
+                self.device.click(x=lx, y=ly)
+                click_timer.reset()
+        logger.warning(f'EternitySea layer click verification timed out: {layer}')
+        return False
 
     def check_lock(self, lock: bool = True) -> bool:
         """
