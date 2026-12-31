@@ -909,17 +909,32 @@ Java.perform(function() {{
         """通过 ADB 直接从 auth 数据库读取 URS 凭据（不需要 Frida）"""
         try:
             # 直接通过 ADB + su + sqlite3 读取 auth 数据库
-            sql = 'SELECT uid, token, account, ursAuthedToken, ursAuhtedId, authType FROM userauths LIMIT 1'
+            # 模拟器克隆或切换过大号/小号时 userauths 表会保留多条历史账号记录，
+            # 必须优先取当前登录状态 (isLogin=1) 且最近更新 (updateTime DESC) 的账号，
+            # 否则 LIMIT 1 会始终命中表里最早的旧账号。
             db_path = f'/data/data/{GL_PACKAGE}/databases/auth'
-            # 用单条字符串传给 adb shell，避免参数拆分导致 SQL 断裂
-            # root 前缀按环境自动选择：有 su 用 su 0，无 su（adb root）直接跑
-            shell_cmd = f'{self._root_prefix()}sqlite3 {db_path} "{sql}"'
-            result = subprocess.run(
-                [self._get_adb_exe()] + (['-s', self._adb_serial] if getattr(self, '_adb_serial', None) else []) +
-                ['shell', shell_cmd],
-                capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW
+            cols = 'uid, token, account, ursAuthedToken, ursAuhtedId, authType'
+            sql_ordered = f'SELECT {cols} FROM userauths ORDER BY isLogin DESC, updateTime DESC LIMIT 1'
+            sql_fallback = f'SELECT {cols} FROM userauths LIMIT 1'
+            root_prefix = self._root_prefix()
+            adb_base = [self._get_adb_exe()] + (
+                ['-s', self._adb_serial] if getattr(self, '_adb_serial', None) else []
             )
+
+            def _query_auth(sql):
+                # 用单条字符串传给 adb shell，避免参数拆分导致 SQL 断裂
+                # root 前缀按环境自动选择：有 su 用 su 0，无 su（adb root）直接跑
+                shell_cmd = f'{root_prefix}sqlite3 {db_path} "{sql}"'
+                return subprocess.run(
+                    adb_base + ['shell', shell_cmd],
+                    capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW
+                )
+
+            result = _query_auth(sql_ordered)
             row = result.stdout.strip()
+            if (not row or '|' not in row) and 'no such column' in (result.stderr or '').lower():
+                result = _query_auth(sql_fallback)
+                row = result.stdout.strip()
             if not row or '|' not in row:
                 # stdout 为空分三种情况：没 su、没 root（permission denied）、SQL/DB 错，
                 # 只有把 stderr 带出来才能区分，否则日志里长得一模一样
