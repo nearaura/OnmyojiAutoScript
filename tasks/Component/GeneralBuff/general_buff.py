@@ -6,6 +6,7 @@ import time
 import cv2
 import numpy as np
 
+from module.base.timer import Timer
 from tasks.Component.GeneralBuff.assets import GeneralBuffAssets
 from module.atom.ocr import RuleOcr
 from module.atom.image import RuleImage
@@ -81,6 +82,45 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
         self.I_OPEN_YELLOW.roi_back = list(area)  # 动态设置roi
         self.I_CLOSE_RED.roi_back = list(area)
 
+    def _match_switch_sqdiff(self, target: RuleImage) -> float:
+        """
+        纯色渐变开关模板在 TM_CCOEFF_NORMED 下方差过低易失配，
+        改用 TM_SQDIFF_NORMED 复用现有模板直接比对色差，命中时同步更新 roi_front。
+        """
+        source = target.corp(self.device.image)
+        mat = target.image
+        if mat is None or source.shape[0] < mat.shape[0] or source.shape[1] < mat.shape[1]:
+            return 1.0
+        res = cv2.matchTemplate(source, mat, cv2.TM_SQDIFF_NORMED)
+        min_val, _, min_loc, _ = cv2.minMaxLoc(res)
+        x0, y0 = target.roi_back[:2]
+        target.roi_front[0] = min_loc[0] + x0
+        target.roi_front[1] = min_loc[1] + y0
+        return float(min_val)
+
+    def _appear_switch(self, target: RuleImage, threshold: float = 0.15) -> bool:
+        other = self.I_CLOSE_RED if target is self.I_OPEN_YELLOW else self.I_OPEN_YELLOW
+        score = self._match_switch_sqdiff(target)
+        other_score = self._match_switch_sqdiff(other)
+        return score <= threshold and score < other_score
+
+    def _switch_buff(self, is_open: bool, name: str, interval: float = 1, timeout: float = 10) -> None:
+        click = self.I_CLOSE_RED if is_open else self.I_OPEN_YELLOW
+        stop = self.I_OPEN_YELLOW if is_open else self.I_CLOSE_RED
+        click_timer = Timer(interval)
+        timeout_timer = Timer(timeout).start()
+        while 1:
+            self.screenshot()
+            if self._appear_switch(stop):
+                return
+            if self._appear_switch(click) and click_timer.reached():
+                self.click(click)
+                click_timer.reset()
+                continue
+            if timeout_timer.reached():
+                logger.warning(f'{"Open" if is_open else "Close"} {name} buff failed')
+                return
+
     def gold_50(self, is_open: bool = True):
         """
         金币50buff
@@ -94,12 +134,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             logger.warning('No gold 50 buff')
             return None
         self.set_switch_area(area)
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open gold 50 buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close gold 50 buff failed')
+        self._switch_buff(is_open, 'gold 50')
 
     def gold_100(self, is_open: bool = True):
         """
@@ -114,12 +149,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             logger.warning('No gold 100 buff')
             return None
         self.set_switch_area(area)
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open gold 100 buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close gold 100 buff failed')
+        self._switch_buff(is_open, 'gold 100')
 
     def exp_50(self, is_open: bool = True):
         """
@@ -136,18 +166,13 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
                 continue
             self.set_switch_area(area)
 
-            if not self.appear(self.I_OPEN_YELLOW) and not self.appear(self.I_CLOSE_RED):
+            if not self._appear_switch(self.I_OPEN_YELLOW) and not self._appear_switch(self.I_CLOSE_RED):
                 self.device.swipe(p2=(530, 240), p1=(580, 320))
                 time.sleep(1)
             else:
                 break
 
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open exp 50 buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close exp 50 buff failed')
+        self._switch_buff(is_open, 'exp 50')
 
     def exp_100(self, is_open: bool = True):
         """
@@ -164,18 +189,13 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
                 continue
             self.set_switch_area(area)
 
-            if not self.appear(self.I_OPEN_YELLOW) and not self.appear(self.I_CLOSE_RED):
+            if not self._appear_switch(self.I_OPEN_YELLOW) and not self._appear_switch(self.I_CLOSE_RED):
                 self.device.swipe(p2=(530, 240), p1=(580, 320))
                 time.sleep(1)
             else:
                 break
 
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open exp 100 buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close exp 100 buff failed')
+        self._switch_buff(is_open, 'exp 100')
 
     def get_area_image(self, target: RuleImage) -> list:
         """
@@ -212,12 +232,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             logger.warning('No awake buff')
             return None
         self.set_switch_area(area)
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open awake buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close awake buff failed')
+        self._switch_buff(is_open, 'awake')
 
     def soul(self, is_open: bool = True):
         """
@@ -232,12 +247,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             logger.warning('No soul buff')
             return None
         self.set_switch_area(area)
-        if is_open:
-            if not self.ui_click(click=self.I_CLOSE_RED, stop=self.I_OPEN_YELLOW, interval=1, timeout=10):
-                logger.warning('Open soul buff failed')
-        else:
-            if not self.ui_click(click=self.I_OPEN_YELLOW, stop=self.I_CLOSE_RED, interval=1, timeout=10):
-                logger.warning('Close soul buff failed')
+        self._switch_buff(is_open, 'soul')
 
     def reject_invite(self):
         from tasks.Component.GeneralInvite.assets import GeneralInviteAssets as gia
