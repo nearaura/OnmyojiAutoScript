@@ -3,10 +3,12 @@
 # github https://github.com/runhey
 import time
 import random
+import re
 import difflib
 from time import sleep
 
 import cv2
+from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 
 from module.base.utils import get_color, color_similar
@@ -25,6 +27,30 @@ class GeneralBattle(BattleWait, GeneralBuff):
     """
     使用这个通用的战斗必须要求这个任务的config有config_general_battle
     """
+    O_PRE_BATTLE_PRESET = RuleOcr(
+        roi=(620, 480, 660, 230), area=(620, 480, 660, 230),
+        mode="Full", method="Default", keyword="队伍预设", name="pre_battle_preset",
+    )
+    O_PRE_BATTLE_DEPLOY = RuleOcr(
+        roi=(540, 400, 540, 200), area=(540, 400, 540, 200),
+        mode="Full", method="Default", keyword="出战", name="pre_battle_deploy",
+    )
+    O_PRE_BATTLE_SOUL_DIFF = RuleOcr(
+        roi=(380, 210, 540, 200), area=(380, 210, 540, 200),
+        mode="Full", method="Default", keyword="自动装配御魂", name="pre_battle_soul_diff",
+    )
+    O_PRE_BATTLE_GROUP = RuleOcr(
+        roi=(637, 174, 115, 360), area=(637, 174, 115, 360),
+        mode="Full", method="Default", keyword="", name="pre_battle_group",
+    )
+    O_PRE_BATTLE_TEAM_NUM = RuleOcr(
+        roi=(786, 176, 34, 286), area=(786, 176, 34, 286),
+        mode="Single", method="Default", keyword="", name="pre_battle_team_num",
+    )
+    O_PRE_BATTLE_CONFIRM = RuleOcr(
+        roi=(380, 360, 540, 140), area=(380, 360, 540, 140),
+        mode="Full", method="Default", keyword="确定", name="pre_battle_confirm",
+    )
 
     def run_general_battle(self, config: GeneralBattleConfig = None, buff: BuffClass or list[BuffClass] = None) -> bool:
         """
@@ -67,7 +93,12 @@ class GeneralBattle(BattleWait, GeneralBuff):
             if self.is_in_prepare(False):  # 战斗准备阶段
                 if not getattr(config, 'lock_team_enable', False):  # 没有锁定阵容
                     if self.current_count == 1 and not confed:  # 第一次战斗且是本次第一次配置
-                        self.switch_preset_team(config.preset_enable, config.preset_group, config.preset_team)
+                        if not getattr(self, '_pre_battle_preset_done', False):
+                            if getattr(config, 'preset_enable', False):
+                                self.switch_preset_team(True, config.preset_group, config.preset_team)
+                            elif getattr(config, 'pre_battle_preset_enable', False):
+                                logger.info('Pre-battle preset unavailable, fallback to prepare-screen preset')
+                                self.switch_preset_team(True, config.preset_group, config.preset_team)
                         self.check_and_open_buff(buff)
                         confed = True
                     # 点击准备(锁定阵容自动点准备,不锁定阵容前面也已经配置完毕需要点准备)
@@ -504,6 +535,351 @@ class GeneralBattle(BattleWait, GeneralBuff):
                 continue
         logger.info("Click preset ensure")
         return None
+
+    def _locate_pre_battle_preset_entry(self):
+        """使用仓库标准 RuleOcr.detect_and_ocr 定位「队伍预设」入口，避免合并文本误点「式神录」。"""
+        boxed = self.O_PRE_BATTLE_PRESET.detect_and_ocr(self.device.image)
+        if not boxed:
+            return None
+        ox, oy = self.O_PRE_BATTLE_PRESET.roi[0], self.O_PRE_BATTLE_PRESET.roi[1]
+        for item in boxed:
+            text = item.ocr_text or ''
+            idx = text.find('队伍预设')
+            if idx < 0:
+                continue
+            bx1 = float(item.box[0, 0]) + ox
+            bx2 = float(item.box[1, 0]) + ox
+            by1 = float(item.box[0, 1]) + oy
+            by2 = float(item.box[2, 1]) + oy
+            ratio = (idx + 2.0) / max(1, len(text))
+            cx = int(round(bx1 + (bx2 - bx1) * ratio))
+            cy = int(round((by1 + by2) * 0.5))
+            return cx, cy
+        return None
+
+    def _pre_battle_popup_message(self) -> tuple[str | None, bool]:
+        """检查战前预设弹窗确认框文案，返回 (确认框类型: 'soul_diff'|'contract_replace'|None, 是否未选择预设提示)。"""
+        boxed = self.O_PRE_BATTLE_SOUL_DIFF.detect_and_ocr(self.device.image)
+        texts = [(it.ocr_text or '') for it in (boxed or [])]
+        if any('请先选择一个预设' in txt for txt in texts):
+            return None, True
+        popup_kind = None
+        if any(('自动装配御魂' in txt or '御魂不一致' in txt) for txt in texts):
+            popup_kind = 'soul_diff'
+        elif any(('契灵已装配' in txt or '其他阴阳师' in txt) for txt in texts):
+            popup_kind = 'contract_replace'
+        if popup_kind is None:
+            return None, False
+        if self.O_PRE_BATTLE_CONFIRM.ocr(self.device.image) != (0, 0, 0, 0):
+            return popup_kind, False
+        return None, False
+
+    def _is_soul_diff_popup(self) -> bool:
+        """精确校验「自动装配御魂 / 御魂不一致」文案并确认「确定」按钮存在，避免 RuleOcr 模糊匹配误触发。"""
+        popup_kind, _ = self._pre_battle_popup_message()
+        return popup_kind == 'soul_diff'
+
+    def _open_pre_battle_preset_modal(self, s: float):
+        """打开战前「队伍预设」弹窗，返回 (has_deploy, deploy_btn, gx, g_bottom_y) 或 None。
+
+        优先识别「出战」按钮作为锚点；若弹窗无「出战」（如永生之海），则退回以左侧分组列为锚点。
+        """
+        ih, iw = self.device.image.shape[:2]
+        entry = self._locate_pre_battle_preset_entry()
+        if entry is None:
+            logger.warning('Pre-battle team preset button not found, will fallback to prepare-screen preset')
+            return None
+        ex, ey = entry[0], max(0, entry[1] - int(round(16 * s)))
+        logger.info(f'Click pre-battle team preset at ({ex}, {ey})')
+        self.device.click(ex, ey)
+
+        grp_roi = [
+            max(0, int(round(390 * s))),
+            max(0, int(round(160 * s))),
+            max(1, min(iw - int(round(390 * s)), int(round(160 * s)))),
+            max(1, min(ih - int(round(160 * s)), int(round(380 * s)))),
+        ]
+        wait_timer = Timer(5.0).start()
+        while not wait_timer.reached():
+            self.screenshot()
+            deploy_area = self.O_PRE_BATTLE_DEPLOY.ocr(self.device.image)
+            if deploy_area != (0, 0, 0, 0):
+                btn_x = int(round(deploy_area[0] + deploy_area[2] * 0.5))
+                btn_y = int(round(deploy_area[1] + deploy_area[3] * 0.5))
+                gx = max(0, min(iw - 1, btn_x - int(round(261 * s))))
+                g_bottom_y = max(0, btn_y - int(round(17 * s)))
+                return True, (btn_x, btn_y), gx, g_bottom_y
+
+            self.O_PRE_BATTLE_GROUP.roi = grp_roi
+            boxed = self.O_PRE_BATTLE_GROUP.detect_and_ocr(self.device.image)
+            if boxed and len(boxed) >= 3:
+                # 再确认一次是否存在「出战」，避免渲染延迟误判为无「出战」模式
+                deploy_area = self.O_PRE_BATTLE_DEPLOY.ocr(self.device.image)
+                if deploy_area != (0, 0, 0, 0):
+                    btn_x = int(round(deploy_area[0] + deploy_area[2] * 0.5))
+                    btn_y = int(round(deploy_area[1] + deploy_area[3] * 0.5))
+                    gx = max(0, min(iw - 1, btn_x - int(round(261 * s))))
+                    g_bottom_y = max(0, btn_y - int(round(17 * s)))
+                    return True, (btn_x, btn_y), gx, g_bottom_y
+                ox, oy = grp_roi[0], grp_roi[1]
+                centers_x = sorted(float(it.box[0, 0] + it.box[2, 0]) * 0.5 + ox for it in boxed)
+                centers_y = [float(it.box[0, 1] + it.box[2, 1]) * 0.5 + oy for it in boxed]
+                gx = int(round(centers_x[len(centers_x) // 2]))
+                g_bottom_y = int(round(max(centers_y)))
+                logger.info('Pre-battle preset modal has no 出战 button, fallback to hexagon soul-equip mode')
+                return False, None, gx, g_bottom_y
+
+        logger.warning('Pre-battle team preset modal did not open')
+        return None
+
+    def _set_pre_battle_group_roi(self, gx: int, g_bottom_y: int, s: float) -> None:
+        ih, iw = self.device.image.shape[:2]
+        roi_x = max(0, gx - int(round(56 * s)))
+        roi_y = max(0, g_bottom_y - int(round(335 * s)))
+        roi_w = max(1, min(iw - roi_x, int(round(115 * s))))
+        roi_h = max(1, min(ih - roi_y, int(round(360 * s))))
+        self.O_PRE_BATTLE_GROUP.roi = [roi_x, roi_y, roi_w, roi_h]
+
+    def _scroll_pre_battle_group_to_top(self, gx: int, g_bottom_y: int, s: float) -> None:
+        """当分组超过 7 个时弹窗会记住滚动位置，先向上滑到顶确保 1..7 组坐标对齐。"""
+        ih, _ = self.device.image.shape[:2]
+        self._set_pre_battle_group_roi(gx, g_bottom_y, s)
+        top_y = max(0, g_bottom_y - int(round(275 * s)))
+        bot_y = min(ih - 1, max(0, g_bottom_y - int(round(25 * s))))
+        prev_text = None
+        for _ in range(5):
+            boxed = self.O_PRE_BATTLE_GROUP.detect_and_ocr(self.device.image)
+            cur_text = tuple((it.ocr_text or '').strip() for it in (boxed or []))
+            if cur_text and cur_text == prev_text:
+                break
+            prev_text = cur_text
+            self.device.swipe(p1=(gx, top_y), p2=(gx, bot_y))
+            wait_scroll = Timer(0.35).start()
+            while not wait_scroll.reached():
+                self.screenshot()
+
+    def _select_pre_battle_group(self, gx: int, g_bottom_y: int, s: float, preset_group: int) -> None:
+        ih, iw = self.device.image.shape[:2]
+        self._scroll_pre_battle_group_to_top(gx, g_bottom_y, s)
+        gy = max(0, min(ih - 1, int(round(g_bottom_y - (7 - preset_group) * 50.2 * s))))
+        unselected_group_color = (226.0, 209.0, 188.0)
+        sample_area = (
+            max(0, gx - int(round(48 * s))),
+            max(0, gy - int(round(6 * s))),
+            min(iw - 1, gx - int(round(38 * s))),
+            min(ih - 1, gy + int(round(6 * s))),
+        )
+        logger.info(f'Select pre-battle preset group {preset_group} at ({gx}, {gy})')
+        group_timer = Timer(2.0).start()
+        click_timer = Timer(0.35)
+        while not group_timer.reached():
+            self.screenshot()
+            if not color_similar(get_color(self.device.image, sample_area), unselected_group_color):
+                break
+            if click_timer.reached():
+                self.device.click(gx, gy)
+                click_timer.reset()
+        group_wait = Timer(0.4).start()
+        while not group_wait.reached():
+            self.screenshot()
+
+    def _find_pre_battle_team_badges(self, gx: int, g_bottom_y: int, s: float) -> dict[int, tuple[int, int]]:
+        """检测右侧队伍卡片左侧深色菱形序号角标（1, 2, 3, ...），返回 {序号: (角标X, 角标Y)}。"""
+        ih, iw = self.device.image.shape[:2]
+        x1 = max(0, gx + int(round(94 * s)))
+        x2 = min(iw, gx + int(round(128 * s)))
+        y1 = max(0, g_bottom_y - int(round(350 * s)))
+        y2 = min(ih, g_bottom_y + int(round(24 * s)))
+        if x2 <= x1 or y2 <= y1:
+            return {}
+        strip = self.device.image[y1:y2, x1:x2]
+        gray = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)
+        dark = (gray < 95).astype('uint8') * 255
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        closed = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, kernel)
+        num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(closed)
+
+        badges: dict[int, tuple[int, int]] = {}
+        min_area, max_area = 120 * s * s, 800 * s * s
+        min_dim, max_dim = 14 * s, 32 * s
+        pad = max(8, int(round(12 * s)))
+        for i in range(1, num_labels):
+            area = stats[i, cv2.CC_STAT_AREA]
+            bw, bh = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
+            if not (min_area <= area <= max_area and min_dim <= bw <= max_dim and min_dim <= bh <= max_dim):
+                continue
+            cx = x1 + int(round(centroids[i][0]))
+            cy = y1 + int(round(centroids[i][1]))
+            patch = self.device.image[max(0, cy - pad):min(ih, cy + pad), max(0, cx - pad):min(iw, cx + pad)]
+            if patch.size == 0:
+                continue
+            up = cv2.resize(patch, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+            txt, score = self.O_PRE_BATTLE_TEAM_NUM.model.ocr_single_line(up)
+            digits = re.sub(r'\D', '', txt or '')
+            if digits and score >= 0.4:
+                badges[int(digits)] = (cx, cy)
+        return badges
+
+    def _locate_pre_battle_team_badge(self, gx: int, g_bottom_y: int, s: float, preset_team: int):
+        """按队伍左侧菱形序号角标动态滚动并定位角标中心 (cx, cy)，适配任意队伍总数（4/5/6+ 队）。"""
+        ih, iw = self.device.image.shape[:2]
+        sx = min(iw - 1, gx + int(round(261 * s)))
+        top_y = max(0, g_bottom_y - int(round(285 * s)))
+        bot_y = min(ih - 1, max(0, g_bottom_y - int(round(55 * s))))
+        prev_keys = None
+        for _ in range(6):
+            badges = self._find_pre_battle_team_badges(gx, g_bottom_y, s)
+            if not badges:
+                break
+            cur_keys = tuple(sorted(badges.keys()))
+            logger.info(f'Visible pre-battle team badges: {list(cur_keys)}')
+            if preset_team in badges:
+                return badges[preset_team]
+            if cur_keys == prev_keys:
+                break
+            prev_keys = cur_keys
+            if preset_team > cur_keys[-1]:
+                self.device.swipe(p1=(sx, bot_y), p2=(sx, max(0, g_bottom_y - int(round(280 * s)))))
+            elif preset_team < cur_keys[0]:
+                self.device.swipe(p1=(sx, top_y), p2=(sx, bot_y))
+            else:
+                break
+            scroll_wait = Timer(0.35).start()
+            while not scroll_wait.reached():
+                self.screenshot()
+        return None
+
+    def _confirm_deploy_popups(self) -> bool:
+        """点击「出战」后依次处理「御魂不一致」与「契灵替换」确认框，若提示未选预设则立即返回 False。"""
+        confirm_timer = Timer(3.5).start()
+        confirm_click_timer = Timer(0.8)
+        confirmed_kinds: set[str] = set()
+        while not confirm_timer.reached():
+            self.screenshot()
+            popup_kind, no_preset_selected = self._pre_battle_popup_message()
+            if no_preset_selected:
+                logger.warning('Pre-battle team preset deploy failed: 请先选择一个预设')
+                return False
+            if popup_kind is not None:
+                if popup_kind not in confirmed_kinds or confirm_click_timer.reached():
+                    logger.info(f'Pre-battle confirm popup detected ({popup_kind}), click confirm')
+                    self.click(self.O_PRE_BATTLE_CONFIRM)
+                    confirmed_kinds.add(popup_kind)
+                    confirm_click_timer.reset()
+                    confirm_timer.reset()
+                continue
+            if self.O_PRE_BATTLE_DEPLOY.ocr(self.device.image) == (0, 0, 0, 0):
+                if confirmed_kinds:
+                    logger.info(f'Pre-battle team preset applied (confirmed: {sorted(confirmed_kinds)})')
+                else:
+                    logger.info('Pre-battle team preset applied (souls already match)')
+                return True
+        logger.warning('Pre-battle team preset deploy confirmation timed out')
+        return False
+
+    def _confirm_all_ok_popups(self) -> int:
+        """点击六边形箭头装配御魂后，循环确认所有带「确定」的弹窗（单式神/全队/契灵替换等）。"""
+        confirmed = 0
+        idle_timer = Timer(1.8).start()
+        click_timer = Timer(0.7)
+        while not idle_timer.reached():
+            self.screenshot()
+            if self.O_PRE_BATTLE_CONFIRM.ocr(self.device.image) != (0, 0, 0, 0):
+                if click_timer.reached():
+                    logger.info(f'Pre-battle preset confirm popup detected, click confirm (#{confirmed + 1})')
+                    self.click(self.O_PRE_BATTLE_CONFIRM)
+                    confirmed += 1
+                    click_timer.reset()
+                    idle_timer = Timer(1.5).start()
+                continue
+        return confirmed
+
+    def _close_pre_battle_modal(self, gx: int, g_bottom_y: int, s: float) -> None:
+        """无「出战」按钮的弹窗需主动点击左侧空白关闭（动态避开层数列表）。"""
+        close_x = max(0, gx - int(round(146 * s)))
+        close_y = max(0, g_bottom_y)
+        self._set_pre_battle_group_roi(gx, g_bottom_y, s)
+        close_timer = Timer(3.0).start()
+        click_timer = Timer(0.6)
+        while not close_timer.reached():
+            self.screenshot()
+            cur = self.O_PRE_BATTLE_GROUP.detect_and_ocr(self.device.image)
+            if not cur or len(cur) < 3:
+                return
+            if click_timer.reached():
+                self.device.click(close_x, close_y)
+                click_timer.reset()
+
+    def apply_pre_battle_preset_teams(self, teams: list[tuple[int, int]]) -> bool:
+        """统一战前「队伍预设」入口：优先点击「出战」，无「出战」或多队场景自动改点六边形箭头装配御魂。"""
+        if not teams:
+            return False
+        self.screenshot()
+        ih, iw = self.device.image.shape[:2]
+        s = ih / 720.0
+
+        opened = self._open_pre_battle_preset_modal(s)
+        if opened is None:
+            return False
+        has_deploy, deploy_btn, gx, g_bottom_y = opened
+        use_deploy = has_deploy and len(teams) == 1
+        if has_deploy and not use_deploy:
+            logger.info('Multiple preset teams requested, using hexagon soul-equip mode for each team')
+
+        all_ok = True
+        prev_group = None
+        for raw_group, raw_team in teams:
+            group = max(1, min(7, int(raw_group)))
+            team = max(1, int(raw_team))
+            if group != prev_group:
+                self._select_pre_battle_group(gx, g_bottom_y, s, group)
+                prev_group = group
+
+            badge = self._locate_pre_battle_team_badge(gx, g_bottom_y, s, team)
+            if use_deploy and deploy_btn is not None:
+                btn_x, btn_y = deploy_btn
+                if badge is not None:
+                    ty = max(int(round(btn_y - 315 * s)), min(int(round(btn_y - 75 * s)), badge[1] + int(round(27 * s))))
+                else:
+                    logger.warning(f'Pre-battle team badge {team} not found, fallback to positional estimate')
+                    offset = (3 - team) * 95.0 if team <= 3 else (5 - team) * 95.0
+                    ty = max(int(round(btn_y - 325 * s)), min(int(round(btn_y - 75 * s)), btn_y - int(round((offset + 110.0) * s))))
+                logger.info(f'Select pre-battle preset team {team} at ({btn_x}, {ty})')
+                self.device.click(btn_x, ty)
+                team_wait = Timer(0.4).start()
+                while not team_wait.reached():
+                    self.screenshot()
+                logger.info(f'Click pre-battle preset deploy at ({btn_x}, {btn_y})')
+                self.device.click(btn_x, btn_y)
+                all_ok = self._confirm_deploy_popups() and all_ok
+            else:
+                if badge is None:
+                    logger.warning(f'Pre-battle team ({group}, {team}) badge not found for hexagon soul-equip')
+                    all_ok = False
+                    continue
+                hx = min(iw - 1, badge[0] + int(round(311 * s)))
+                hy = max(0, min(ih - 1, badge[1] + int(round(1 * s))))
+                logger.info(f'Click pre-battle hexagon soul-equip for ({group}, {team}) at ({hx}, {hy})')
+                self.device.click(hx, hy)
+                confirmed = self._confirm_all_ok_popups()
+                logger.info(f'Pre-battle hexagon soul-equip ({group}, {team}) done (confirmed popups: {confirmed})')
+
+        if not use_deploy:
+            self._close_pre_battle_modal(gx, g_bottom_y, s)
+        return all_ok
+
+    def switch_pre_battle_preset_team(self, enable: bool = False, preset_group: int = 1, preset_team: int = 1) -> bool:
+        """战前切换「队伍预设」（优先「出战」换式神+御魂+契灵，无「出战」则自动退回六边形装配御魂）。
+
+        适用于八岐大蛇、业原火、结界突破、契灵、爬塔活动等战前页带「队伍预设」按钮的场景，
+        锁定阵容下同样可用。若当前页面找不到「队伍预设」按钮则返回 False，交由准备阶段老逻辑兜底。
+        """
+        self._pre_battle_preset_done = False
+        if not enable:
+            return False
+        ok = self.apply_pre_battle_preset_teams([(preset_group, preset_team)])
+        self._pre_battle_preset_done = ok
+        return ok
 
     def random_click_swipt(self):
         if 0 <= random.randint(0, 500) <= 3:  # 百分之4的概率

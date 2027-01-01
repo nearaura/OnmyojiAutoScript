@@ -137,6 +137,8 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         # https://github.com/runhey/OnmyojiAutoScript/issues/592
         self.config.orochi.general_battle_config.lock_team_enable = True
         self.check_lock(self.config.orochi.general_battle_config.lock_team_enable)
+        gbc = self.config.orochi.general_battle_config
+        self.switch_pre_battle_preset_team(gbc.pre_battle_preset_enable, gbc.preset_group, gbc.preset_team)
         # 创建队伍
         logger.info('Create team')
         while 1:
@@ -274,6 +276,8 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         layer = self.config.orochi.orochi_config.layer
         self.check_layer(layer)
         self.check_lock(self.config.orochi.general_battle_config.lock_team_enable)
+        gbc = self.config.orochi.general_battle_config
+        self.switch_pre_battle_preset_team(gbc.pre_battle_preset_enable, gbc.preset_group, gbc.preset_team)
 
         def is_in_orochi(screenshot=False) -> bool:
             if screenshot:
@@ -330,6 +334,8 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             layer = self.config.orochi.orochi_config.layer
             self.check_layer(layer)
             self.check_lock(self.config.orochi.general_battle_config.lock_team_enable)
+            gbc = self.config.orochi.general_battle_config
+            self.switch_pre_battle_preset_team(gbc.pre_battle_preset_enable, gbc.preset_group, gbc.preset_team)
             # 创建队伍
             logger.info('Create team')
             while 1:
