@@ -36,12 +36,21 @@ class ScriptTask(
             self.goto_page(page_shikigami_records)
             self.run_switch_soul_by_name(config.group_name, config.team_name)
 
+    def _apply_sea_pre_battle_presets(self) -> None:
+        cfg = self._task_config.sea_pre_battle_preset
+        if cfg and cfg.enable:
+            self.apply_pre_battle_preset_teams([
+                (cfg.sea_preset_group_1, cfg.sea_preset_team_1),
+                (cfg.sea_preset_group_2, cfg.sea_preset_team_2),
+            ])
+
     def _prepare_eternity_sea(self):
         self.goto_page(page_soul_zones)
         self._enter_eternity_sea()
         layer = self._task_config.eternity_sea_config.layer
         self.check_layer(layer)
         self.check_lock(self._task_config.general_battle_config.lock_team_enable)
+        self._apply_sea_pre_battle_presets()
 
     def run(self) -> None:
         self._two_teams_switch_sous(self._task_config.switch_soul_config_1)
@@ -231,6 +240,8 @@ class ScriptTask(
         if self._task_config.general_battle_config.lock_team_enable == False:
             logger.critical(f"Only supports lock team mode")
             raise RequestHumanTakeover
+
+        self._apply_sea_pre_battle_presets()
 
         while 1:
             self.screenshot()

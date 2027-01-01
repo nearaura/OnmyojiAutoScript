@@ -29,10 +29,19 @@ class EternitySeaConfig(ConfigBase):
     # 限制次数
     limit_count: int = Field(default=30, description='limit_count_help')
 
+class EternitySeaPresetConfig(BaseModel):
+    enable: bool = Field(default=False, description='sea_pre_battle_preset_enable_help')
+    sea_preset_group_1: int = Field(default=1, ge=1, le=7, description='sea_preset_group_1_help')
+    sea_preset_team_1: int = Field(default=1, ge=1, le=20, description='sea_preset_team_1_help')
+    sea_preset_group_2: int = Field(default=1, ge=1, le=7, description='sea_preset_group_2_help')
+    sea_preset_team_2: int = Field(default=2, ge=1, le=20, description='sea_preset_team_2_help')
+
+
 class EternitySea(ConfigBase):
     scheduler: Scheduler = Field(default_factory=Scheduler)
     eternity_sea_config: EternitySeaConfig = Field(default_factory=EternitySeaConfig)
     general_battle_config: GeneralBattleConfig = Field(default_factory=GeneralBattleConfig)
+    sea_pre_battle_preset: EternitySeaPresetConfig = Field(default_factory=EternitySeaPresetConfig)
     switch_soul_config_1: SwitchSoulConfig = Field(default_factory=SwitchSoulConfig)
     switch_soul_config_2: SwitchSoulConfig = Field(default_factory=SwitchSoulConfig)
     invite_config: InviteConfig = Field(default_factory=InviteConfig)

@@ -69,6 +69,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, SougenbiAssets):
             case _:
                 raise ValueError('Sougenbi class error')
         self.check_lock(con.general_battle_config.lock_team_enable, self.I_S_TEAM_LOCK, self.I_S_TEAM_UNLOCK)
+        gbc = con.general_battle_config
+        self.switch_pre_battle_preset_team(gbc.pre_battle_preset_enable, gbc.preset_group, gbc.preset_team)
         while 1:
             self.screenshot()
             if self.appear(image_target):

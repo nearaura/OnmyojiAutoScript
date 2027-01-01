@@ -132,6 +132,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                     continue
         # 判断是不是锁定阵容
         self.ensure_lock(con.general_battle_config.lock_team_enable)
+        gbc = con.general_battle_config
+        self.switch_pre_battle_preset_team(gbc.pre_battle_preset_enable, gbc.preset_group, gbc.preset_team)
         # 判断是否是呱太活动
         frog = self.is_frog(True)
         if frog:
